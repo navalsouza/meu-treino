@@ -528,7 +528,7 @@ function recoveryAdvice(r={},groups=[]){
     <div class="mt3-actions"><button type="button" id="mt3SaveMeasure">Salvar medidas de hoje</button></div>
     <small>Registros: ${measures.length}. Anote em condições semelhantes para comparar a evolução.</small>
     <h3>Armazenamento e mídias</h3>
-    <div class="mt3-actions"><button type="button" id="mt3Storage">Verificar espaço</button><button type="button" id="mt3Duplicates">Verificar mídias repetidas</button><button type="button" id="mt3Versions">Versões salvas</button></div>
+    <div class="mt3-actions"><button type="button" id="mt3Storage">Verificar espaço</button><button type="button" id="mt3Duplicates">Verificar mídias repetidas</button><button type="button" id="mt3MediaLinks">Auditar mídias</button><button type="button" id="mt3Versions">Versões salvas</button></div>
     <div id="mt3StorageResult" class="mt3-note">A verificação é somente leitura: nenhuma foto ou vídeo será excluído.</div>
     <p>Faça regularmente o backup completo em <b>Ajustes → Exportar backup</b>. As versões internas deste painel guardam registros e metas, não cópias de vídeos ou imagens.</p>
   `;
@@ -568,6 +568,7 @@ function recoveryAdvice(r={},groups=[]){
   });
   $('#mt3Storage')?.addEventListener('click',checkStorage);
   $('#mt3Duplicates')?.addEventListener('click',checkDuplicates);
+  $('#mt3MediaLinks')?.addEventListener('click',auditMediaLinks);
   $('#mt3Versions')?.addEventListener('click',showVersions);
   if(lastError)status(lastError,true);
  }
@@ -814,6 +815,50 @@ let galleryUrls=[];
    el.textContent=`${all.length} mídias (${videos} vídeos) · ${money(bytes/1048576)} MB de arquivos. Uso do navegador: ${used}; capacidade estimada: ${quota}.`;
   }catch(err){el.textContent='Não foi possível verificar: '+err.message}
  }
+async function auditMediaLinks(){
+ const el=$('#mt3StorageResult');if(!el)return;
+ el.textContent='Conferindo vínculos de fotos e vídeos, sem modificar arquivos...';
+ try{
+  const used=new Set(),all=await lerTodasAsMidias();
+  for(let di=0;di<getCurrent().length;di++){
+   const f=getCurrent()[di];
+   for(let gi=0;gi<(f.grupos||[]).length;gi++)for(let ei=0;ei<(f.grupos[gi].ex||[]).length;ei++){
+    const ex=f.grupos[gi].ex[ei],base=di+'-'+gi+'-'+ei;
+    const opts=typeof opcoesExercicio==='function'?opcoesExercicio(ex):[{nome:ex.nome}];
+    for(let op=0;op<opts.length;op++)
+     for(const type of ['foto','video','anatomia'])
+      used.add(typeof idMidiaOpcao==='function'?idMidiaOpcao(type,base,op):(type+'-'+base));
+    if(typeof referenciasVideosExtras==='function'&&typeof idVideoExtra==='function')
+     for(const ref of referenciasVideosExtras(ex))used.add(idVideoExtra(base,ref.indice,ref.token));
+   }
+  }
+  const candidates=all.filter(x=>
+   /^(?:foto|video|anatomia)(?:-alt)?-\d+-\d+-\d+/.test(x.id)&&!used.has(x.id));
+  const large=all.filter(x=>x.blob?.size>=15*1048576).sort((a,b)=>b.blob.size-a.blob.size);
+  const summary=[all.length+' arquivos cadastrados',
+    used.size+' vínculos possíveis nas fichas',
+    candidates.length+' arquivo(s) sem vínculo evidente (apenas suspeitos)',
+    large.length+' arquivo(s) com 15 MB ou mais'];
+  el.replaceChildren();
+  const title=document.createElement('strong');title.textContent=summary.join(' · ');el.appendChild(title);
+  function append(title,files){
+   const h=document.createElement('p');h.textContent=title;el.appendChild(h);
+   const list=document.createElement('ul');
+   for(const item of files.slice(0,12)){
+    const li=document.createElement('li');
+    li.textContent=item.id+' — '+money((item.blob?.size||0)/1048576)+' MB';
+    list.appendChild(li);
+   }
+   if(files.length>12){const li=document.createElement('li');li.textContent='... e mais '+(files.length-12)+' arquivos';list.appendChild(li)}
+   el.appendChild(list);
+  }
+  if(candidates.length)append('Possivelmente sem vínculo (não excluir sem conferir todas as abas e backups):',candidates);
+  if(large.length)append('Arquivos grandes: use o menu individual de mídia para substituir por versões menores:',large);
+  const note=document.createElement('p');
+  note.textContent='Auditoria somente leitura. Bibliotecas de grupos e vídeos de alternativas são preservados. Faça backup completo antes de qualquer limpeza manual.';
+  el.appendChild(note);
+ }catch(err){el.textContent='Falha na auditoria de mídias: '+err.message}
+}
  async function checkDuplicates(){
   const el=$('#mt3StorageResult');if(!el)return;
   el.textContent='Verificando possíveis duplicatas sem excluir nada...';
