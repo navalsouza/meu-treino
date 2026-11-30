@@ -132,6 +132,12 @@
   .mt3-move{display:flex;gap:6px;padding:4px 12px 7px;background:#111d31}
   .mt3-move button{font-size:11px;padding:5px 11px;background:#263a56}
   .mt3-move button:disabled{opacity:.3}
+  .mt3-chart{width:100%;height:175px;display:block;background:#0c192c;border:1px solid #304660;border-radius:11px;margin:8px 0}
+  .mt3-gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
+  .mt3-gallery figure{margin:0;padding:6px;background:#0a1728;border:1px solid #2e4562;border-radius:10px}
+  .mt3-gallery img{width:100%;max-height:180px;object-fit:contain;display:block}
+  .mt3-gallery figcaption{font-size:10px;color:#b5cae6;line-height:1.35;margin-top:5px}
+
   @media (max-width:370px){.mt3-grid{grid-template-columns:1fr}}
   `;
   document.head.appendChild(st);
@@ -184,9 +190,14 @@
        const n=Object.entries(byGroup).reduce((a,[key,v])=>a+(norm(key).includes(norm(label).slice(0,5))?v:0),0);
        return `<div class="mt3-metric"><span>${label}</span><strong>${n}</strong><span>séries registradas</span></div>`
     }).join('')}</div>
-    <small>Este resumo por região não substitui as imagens anatômicas fixas de cada exercício.</small>
+    <small>O resumo combina séries concluídas com imagens anatômicas já cadastradas por você.</small>
+    <div id="mt3Gallery" class="mt3-gallery"><small>Carregando imagens anatômicas da semana...</small></div>
     <h3>Calendário · últimos 35 dias</h3>
     <div class="mt3-cal">${days.map(d=>`<div class="mt3-date ${d.done?'done':''}" title="${d.date}">${d.label}</div>`).join('')}</div>
+    <h3>Gráficos de evolução por exercício</h3>
+    <label>Exercício<select id="mt3ChartSelect"></select></label>
+    <small>Melhor carga registrada por dia (kg)</small><canvas id="mt3ChartLoad" class="mt3-chart" aria-label="Evolução da carga por sessão"></canvas>
+    <small>Total de repetições registradas por dia</small><canvas id="mt3ChartReps" class="mt3-chart" aria-label="Evolução das repetições por sessão"></canvas>
     <h3>Últimas sessões</h3>
     <div class="mt3-history">${x.length?x.map(h=>{
       const done=h.exercises.reduce((a,e)=>a+e.sets.length,0);
@@ -225,6 +236,12 @@
     <div id="mt3StorageResult" class="mt3-note">A verificação é somente leitura: nenhuma foto ou vídeo será excluído.</div>
     <p>Faça regularmente o backup completo em <b>Ajustes → Exportar backup</b>. As versões internas deste painel guardam registros e metas, não cópias de vídeos ou imagens.</p>
   `;
+  const chartSelect=$('#mt3ChartSelect');
+  for(const name of [...new Set(allSets(3650).map(s=>s.nome))].sort((a,b)=>a.localeCompare(b,'pt-BR'))){
+   const opt=document.createElement('option');opt.value=name;opt.textContent=name;chartSelect?.appendChild(opt);
+  }
+  chartSelect?.addEventListener('change',drawCharts);
+  drawCharts();renderAnatomicalGallery();
   $('#mt3CSV')?.addEventListener('click',downloadCSV);
   $('#mt3Snapshot')?.addEventListener('click',async()=>{try{await createVersion('Versão manual');status('✓ Versão de registros guardada, sem mídias.')}catch(e){status(e.message,true)}});
   $('#mt3Validate')?.addEventListener('click',()=>$('#mt3BackupInput')?.click());
@@ -238,25 +255,103 @@
    e.target.value='';
   });
   $('#mt3StartPhase')?.addEventListener('click',()=>{
-   save(P,{focus:$('#mt3Focus').value,weeks:Number($('#mt3Weeks').value),start:hoje()});drawPanel();
+   save(P,{focus:$('#mt3Focus').value,weeks:Number($('#mt3Weeks').value),start:hoje()});salvar();drawPanel();
   });
-  $('#mt3EndPhase')?.addEventListener('click',()=>{if(confirm('Encerrar esta fase de especialização?')){localStorage.removeItem(P);drawPanel()}});
+  $('#mt3EndPhase')?.addEventListener('click',()=>{if(confirm('Encerrar esta fase de especialização?')){localStorage.removeItem(P);salvar();drawPanel()}});
   $('#mt3SaveRecovery')?.addEventListener('click',()=>{
    const a=read(R,{});
    a[hoje()]={energia:Number($('#mt3Energy').value),sono:Number($('#mt3Sleep').value),dor:Number($('#mt3Soreness').value)};
-   save(R,a);drawPanel();
+   save(R,a);salvar();drawPanel();
   });
   $('#mt3SaveMeasure')?.addEventListener('click',()=>{
    const a=read(M,[]),row={data:hoje(),peso:num($('#mt3Weight').value),cintura:num($('#mt3Waist').value),peito:num($('#mt3Chest').value),braco:num($('#mt3Arm').value)};
    if(a.some(x=>x.data===row.data)){const i=a.findIndex(x=>x.data===row.data);a[i]=row}
    else a.push(row);
-   save(M,a);drawPanel();
+   save(M,a);salvar();drawPanel();
   });
   $('#mt3Storage')?.addEventListener('click',checkStorage);
   $('#mt3Duplicates')?.addEventListener('click',checkDuplicates);
   $('#mt3Versions')?.addEventListener('click',showVersions);
   if(lastError)status(lastError,true);
  }
+function drawCharts(){
+ const target=$('#mt3ChartSelect')?.value;
+ const all=allSets(3650).filter(x=>x.nome===target);
+ const groups=new Map();
+ for(const x of all){
+  const cur=groups.get(x.date)||{day:x.date,kg:0,reps:0};
+  cur.kg=Math.max(cur.kg,x.kg);cur.reps+=x.reps;groups.set(x.date,cur);
+ }
+ const ordered=[...groups.values()].sort((a,b)=>a.day.localeCompare(b.day)).slice(-12);
+ for(const [id,key,color] of [['mt3ChartLoad','kg','#76a5ff'],['mt3ChartReps','reps','#72dfb2']]){
+  const canvas=$('#'+id);if(!canvas)continue;
+  const box=canvas.getBoundingClientRect(),width=Math.max(270,Math.floor(box.width||310)),height=175;
+  const ratio=Math.min(2,window.devicePixelRatio||1);
+  canvas.width=width*ratio;canvas.height=height*ratio;
+  const ctx=canvas.getContext('2d');if(!ctx)continue;ctx.scale(ratio,ratio);
+  ctx.fillStyle='#0c192c';ctx.fillRect(0,0,width,height);
+  ctx.font='11px Arial';ctx.fillStyle='#aec2de';
+  if(!ordered.length){ctx.fillText('Registre séries para ver a evolução.',16,75);continue}
+  const left=35,right=12,top=16,bottom=29,area=width-left-right,plot=height-top-bottom;
+  const vals=ordered.map(x=>x[key]);const max=Math.max(1,...vals);
+  ctx.strokeStyle='#2c4569';ctx.lineWidth=1;
+  for(let n=0;n<=3;n++){
+   const y=top+plot*n/3;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(width-right,y);ctx.stroke();
+   ctx.fillStyle='#a6bdd8';ctx.fillText(String(Math.round(max*(1-n/3))),2,y+3);
+  }
+  ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=2.5;
+  ordered.forEach((x,i)=>{
+   const px=left+(ordered.length===1?area/2:area*i/(ordered.length-1));
+   const py=top+plot*(1-x[key]/max);
+   if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
+  });ctx.stroke();
+  ordered.forEach((x,i)=>{
+   const px=left+(ordered.length===1?area/2:area*i/(ordered.length-1));
+   const py=top+plot*(1-x[key]/max);
+   ctx.beginPath();ctx.fillStyle=color;ctx.arc(px,py,3.5,0,Math.PI*2);ctx.fill();
+  });
+  ctx.fillStyle='#a6bdd8';
+  ctx.fillText(ordered[0].day.slice(5),left,height-7);
+  if(ordered.length>1)ctx.fillText(ordered.at(-1).day.slice(5),width-right-35,height-7);
+ }
+}
+async function renderAnatomicalGallery(){
+ for(const url of galleryUrls)URL.revokeObjectURL(url);galleryUrls=[];
+ const host=$('#mt3Gallery');if(!host)return;
+ const cutoff=new Date();cutoff.setDate(cutoff.getDate()-6);
+ const dateMin=cutoff.getFullYear()+'-'+String(cutoff.getMonth()+1).padStart(2,'0')+'-'+String(cutoff.getDate()).padStart(2,'0');
+ const workouts=getHistory().filter(h=>h.date>=dateMin);
+ const performed=new Set(workouts.flatMap(h=>(h.exercises||[]).map(e=>h.fichaUid+'|'+e.baseId+'|'+e.opcao)));
+ const hits=[];
+ for(let di=0;di<getCurrent().length;di++){
+  const f=getCurrent()[di];
+  for(let gi=0;gi<(f.grupos||[]).length;gi++)for(let ei=0;ei<(f.grupos[gi].ex||[]).length;ei++){
+   const e=f.grupos[gi].ex[ei];
+   const opts=typeof opcoesExercicio==='function'?opcoesExercicio(e):[{nome:e.nome}];
+   for(let opt=0;opt<opts.length;opt++){
+    if(!performed.has(f.uid+'|'+e.mt3id+'|'+opt))continue;
+    hits.push({id:typeof idMidiaOpcao==='function'?idMidiaOpcao('anatomia',di+'-'+gi+'-'+ei,opt):null,nome:opts[opt].nome});
+   }
+  }
+ }
+ host.replaceChildren();
+ if(!hits.length){host.textContent='Sem exercícios com anatomia registrados nesta semana.';return}
+ let rendered=0;
+ for(const item of hits){
+  if(rendered>=4)break;
+  try{
+   const blob=await obterFoto(item.id);
+   if(!blob||!blob.type?.startsWith('image/'))continue;
+   const url=URL.createObjectURL(blob);galleryUrls.push(url);
+   if(!host.isConnected){URL.revokeObjectURL(url);return}
+   const figure=document.createElement('figure');
+   const img=document.createElement('img');img.src=url;img.loading='lazy';img.alt='Anatomia: '+item.nome;
+   const cap=document.createElement('figcaption');cap.textContent=item.nome;figure.append(img,cap);host.appendChild(figure);rendered++;
+  }catch(err){console.warn('Anatomia não disponível',err)}
+ }
+ if(!rendered)host.textContent='As imagens anatômicas da semana ainda não estão cadastradas.';
+}
+let galleryUrls=[];
  function downloadCSV(){
   const lines=[['Data','Ficha','Grupo','Exercício','Série','Carga (kg)','Repetições','RIR']];
   for(const s of allSets(36500))lines.push([s.date,s.ficha,s.grupo,s.nome,s.numero,s.kg,s.reps,s.rir??'']);
@@ -268,7 +363,6 @@
  function decorateExercise(){
   const current=getCurrent()[typeof vistaTreino==='number'?vistaTreino:0];
   if(!current)return;
-  $$('.group','#app' instanceof Object?document:document); // no-op for compatibility with older browsers
   $$('#app .group').forEach((groupEl,gi)=>{
    const group=current.grupos?.[gi];if(!group)return;
    $$('.exercise',groupEl).forEach((el,ei)=>{
