@@ -1,7 +1,7 @@
 (function meuTreinoCoach(){
  'use strict';
- const H='mt3_sessoes_v1',R='mt3_recuperacao_v1',P='mt3_fase_v1',M='mt3_medidas_v1';
- const KEYS=[H,R,P,M];
+ const H='mt3_sessoes_v1',R='mt3_recuperacao_v1',P='mt3_fase_v1',M='mt3_medidas_v1',ACTIVE='mt3_sessoes_ativas_v1';
+ const KEYS=[H,R,P,M,ACTIVE];
  const VERSION_DB='meu_treino_versoes_v1';
  const PRIMARY='treino_cascata_timer_v1';
  const $=(sel,root=document)=>root.querySelector(sel);
@@ -15,6 +15,37 @@
  const money=n=>Number(n||0).toLocaleString('pt-BR',{maximumFractionDigits:1});
  const norm=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
  const getHistory=()=>{const v=read(H,[]);return Array.isArray(v)?v:[]};
+ const getActive=()=>{const v=read(ACTIVE,{});return v&&typeof v==='object'&&!Array.isArray(v)?v:{}};
+ function novoIdSessao(){return 's_'+(crypto.randomUUID?.()||Date.now().toString(36)+'_'+Math.random().toString(36).slice(2))}
+ function sinalizarMudancaDados(){
+  try{
+   localStorage.setItem('mt2_dirty_at',String(Date.now()));
+   window.dispatchEvent(new Event('meu-treino-dados-alterados'));
+  }catch(err){console.warn('Não foi possível sinalizar alterações para sincronização',err)}
+ }
+ // Migração não destrutiva: conserva as sessões antigas; só adiciona identificação e encerramento.
+ function migrarHistorico(){
+  const hist=getHistory(),active=getActive(),day=hoje();
+  let changed=false;
+  for(let n=0;n<hist.length;n++){
+   const h=hist[n];
+   if(!h||!h.key||!h.fichaUid)continue;
+   if(!h.sessionId){h.sessionId='antiga_'+n+'_'+h.key;changed=true}
+   if(!h.startedAt){h.startedAt=h.updatedAt||h.date+'T12:00:00';changed=true}
+   if(h.date<day&&!h.finishedAt){h.finishedAt=h.updatedAt||stamp();changed=true}
+  }
+  for(const [uid,key] of Object.entries(active)){
+   const h=hist.find(x=>x.key===key&&x.fichaUid===uid&&!x.finishedAt&&x.date===day);
+   if(!h){delete active[uid];changed=true}
+  }
+  for(const h of hist){
+   if(!h||h.date!==day||h.finishedAt)continue;
+   if(!active[h.fichaUid]){active[h.fichaUid]=h.key;changed=true}
+   else if(active[h.fichaUid]!==h.key){h.finishedAt=h.updatedAt||stamp();changed=true}
+  }
+  if(changed){save(H,hist);save(ACTIVE,active);sinalizarMudancaDados()}
+ }
+
  const groupName=(g)=>String(g||'').trim()||'Outros';
  const toInt=x=>Math.max(0,Math.round(num(x)));
  const getCurrent=()=>typeof dados==='undefined'?[]:dados;
@@ -34,16 +65,24 @@
  // Um registro por data e ficha. As opções do mesmo exercício são guardadas separadamente.
  function captureCompleted(){
   if(updating)return;
-  const today=hoje(),all=getCurrent(),history=getHistory();
-  let changed=false;
+  const today=hoje(),all=getCurrent(),history=getHistory(),active=getActive();
+  let changed=false,changedActive=false;
+  // Sessões antigas de outros dias são encerradas automaticamente, sem apagar o registro.
+  for(const [uid,key] of Object.entries(active)){
+   const prev=history.find(h=>h.key===key&&h.fichaUid===uid);
+   if(!prev||prev.finishedAt||prev.date!==today){
+    if(prev&&!prev.finishedAt){prev.finishedAt=prev.updatedAt||stamp();changed=true}
+    delete active[uid];changedActive=true;
+   }
+  }
   for(let fi=0;fi<all.length;fi++){
    const f=all[fi];if(!f?.uid)continue;
    const exercises=[];
    for(const g of f.grupos||[])for(const ex of g.ex||[]){
     const opts=typeof opcoesExercicio==='function'?opcoesExercicio(ex):[{nome:ex.nome}];
-    const active=Math.max(0,Math.min(opts.length-1,Number(ex.opcaoAtiva)||0));
+    const option=Math.max(0,Math.min(opts.length-1,Number(ex.opcaoAtiva)||0));
     const variants={...(ex.registrosOpcoes||{})};
-    variants[String(active)]={sets:ex.sets||[]};
+    variants[String(option)]={sets:ex.sets||[]};
     for(const [k,value] of Object.entries(variants)){
      const idx=Number(k);if(!Number.isInteger(idx)||idx<0||idx>=opts.length)continue;
      const sets=(value?.sets||[]).map((serie,si)=>({
@@ -57,23 +96,58 @@
       grupo:groupName(g.nome),sets});
     }
    }
-   const key=today+'|'+f.uid;
-   const found=history.findIndex(h=>h.key===key);
+   let key=active[f.uid],found=key?history.findIndex(h=>h.key===key&&h.date===today&&!h.finishedAt):-1;
+   if(found<0&&key){delete active[f.uid];changedActive=true;key=null}
    if(!exercises.length&&found<0)continue;
-   const entry={key,date:today,fichaUid:f.uid,fichaNome:f.nomePersonalizado||f.dia||`Ficha ${fi+1}`,exercises};
-   const prev=found<0?null:history[found];
-   if(prev&&JSON.stringify(prev.exercises)===JSON.stringify(exercises)&&prev.fichaNome===entry.fichaNome)continue;
-   entry.updatedAt=stamp();
-   if(found<0)history.push(entry);else history[found]=entry;
-   changed=true;
+   if(found<0){
+    const sessionId=novoIdSessao();
+    key=today+'|'+f.uid+'|'+sessionId;
+    active[f.uid]=key;changedActive=true;
+    history.push({key,sessionId,date:today,startedAt:stamp(),
+     fichaUid:f.uid,fichaNome:f.nomePersonalizado||f.dia||`Ficha ${fi+1}`,
+     exercises,updatedAt:stamp()});
+    changed=true;
+   }else{
+    const old=history[found];
+    const fichaNome=f.nomePersonalizado||f.dia||`Ficha ${fi+1}`;
+    if(JSON.stringify(old.exercises)!==JSON.stringify(exercises)||old.fichaNome!==fichaNome){
+     history[found]={...old,exercises,fichaNome,updatedAt:stamp()};
+     changed=true;
+    }
+   }
   }
-  if(changed){
+  if(changed||changedActive){
    try{
-    save(H,history);
+    if(changed)save(H,history);
+    if(changedActive)save(ACTIVE,active);
+    sinalizarMudancaDados();
     const panel=$('#mt3Painel');
     if(panel?.open&&Date.now()-refreshAt>800){refreshAt=Date.now();drawPanel()}
    }catch(err){status('Histórico não salvo: espaço insuficiente. Exporte um backup.',true)}
   }
+ }
+ // Encerra a sessão atual antes de avançar; dados terminados não poderão ser sobrescritos.
+ function encerrarSessaoDaFicha(uid){
+  if(!uid)return 0;
+  captureCompleted();
+  const active=getActive(),key=active[uid],hist=getHistory();
+  const item=hist.find(h=>h.key===key&&!h.finishedAt);
+  let total=0;
+  if(item){item.finishedAt=stamp();total=(item.exercises||[]).reduce((n,e)=>n+(e.sets||[]).length,0);save(H,hist)}
+  delete active[uid];save(ACTIVE,active);
+  // Mantém cargas e repetições, mas reinicia as marcações da sessão para permitir
+  // uma nova execução da mesma ficha até mesmo no mesmo dia.
+  const ficha=getCurrent().find(f=>f.uid===uid);
+  if(ficha){
+   for(const grupo of ficha.grupos||[])for(const ex of grupo.ex||[]){
+    for(const set of ex.sets||[])set.ok=false;
+    for(const rec of Object.values(ex.registrosOpcoes||{}))for(const set of rec.sets||[])set.ok=false;
+   }
+   updating=true;
+   try{salvar()}finally{updating=false}
+  }
+  sinalizarMudancaDados();
+  return total;
  }
  function allSets(days=9999){
   const min=new Date();min.setDate(min.getDate()-days+1);
@@ -571,6 +645,7 @@ let galleryUrls=[];
  }
  if(typeof salvar!=='function'||typeof render!=='function'||typeof dados==='undefined')return;
  ensureIds();
+ try{migrarHistorico()}catch(err){console.warn('Não foi possível migrar histórico:',err)}
  const oldSave=salvar;
  salvar=function(...args){
   ensureIds();
@@ -587,7 +662,20 @@ let galleryUrls=[];
  };
  try{captureCompleted();decorate()}catch(err){console.warn('Painel de treino não iniciado',err)}
  const advance=$('#avancarTreino');
- advance?.addEventListener('click',()=>{createVersion('Fim da sessão').catch(err=>console.warn('Versão não gravada:',err))});
+ if(advance){
+  const oldAdvance=advance.onclick;
+  advance.onclick=function(event){
+   try{
+    const indice=typeof posicaoAtual==='function'?posicaoAtual():vistaTreino;
+    encerrarSessaoDaFicha(getCurrent()[indice]?.uid);
+   }catch(err){
+    alert('Não foi possível encerrar a sessão com segurança: '+err.message+'; o avanço foi cancelado.');
+    return;
+   }
+   createVersion('Fim da sessão').catch(err=>console.warn('Versão não gravada:',err));
+   return oldAdvance?.call(this,event);
+  };
+ }
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&typeof T!=='undefined'&&T.rodando&&typeof tick==='function')tick()});
  // As versões internas guardam dados de acompanhamento; backup completo continua em Ajustes.
  const last=read('mt3_snapshot_ultimo',null);
