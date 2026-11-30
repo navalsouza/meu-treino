@@ -180,6 +180,7 @@
    const key=norm(s.nome);
    const other=bestByName.get(key);if(!other||other.kg<s.kg)bestByName.set(key,s);
   }
+  const leaderboard=[...bestByName.values()].sort((a,b)=>b.kg-a.kg).slice(0,8).map(x=>'<div class="mt3-row"><b>'+esc(x.nome)+'</b><span>'+money(x.kg)+' kg · '+x.reps+' rep.</span></div>').join('')||'<p>Ainda não há cargas registradas no histórico.</p>';
   const weekVol=weekly.reduce((a,s)=>a+s.kg*s.reps,0);
   const currentPhase=read(P,null);
   const focusDone=currentPhase?weekly.filter(x=>contaFoco(x,currentPhase.focus)).length:0;
@@ -197,8 +198,11 @@
      <div class="mt3-metric"><span>Séries concluídas · 7 dias</span><strong>${weekly.length}</strong><span>${Object.keys(byGroup).length} grupos estimulados</span></div>
      <div class="mt3-metric"><span>Sessões com registros</span><strong>${records.length}</strong><span>${todaySessions} hoje</span></div>
      <div class="mt3-metric"><span>Volume registrado · 7 dias</span><strong>${money(weekVol)}</strong><span>kg × repetições (estimativa)</span></div>
-     <div class="mt3-metric"><span>Recordes de carga</span><strong>${bestByName.size}</strong><span>exercícios com cargas registradas</span></div>
+     <div class="mt3-metric"><span>Exercícios com carga registrada</span><strong>${bestByName.size}</strong><span>exercícios com cargas registradas</span></div>
     </div>
+    <h3>Melhores cargas registradas</h3>
+    <div class="mt3-note">${leaderboard}</div>
+    <small>Registros históricos de carga. Compare exercícios de mesmo tipo e equipamento.</small>
     <h3>Séries por grupo · últimos 7 dias</h3>
     ${rows.length?rows.map(([name,n])=>`<div class="mt3-bar"><div class="mt3-row"><b>${esc(name)}</b><span>${n} séries</span></div><div><i style="width:${Math.round(100*n/max)}%"></i></div></div>`).join(''):'<p>Ainda não há séries concluídas no histórico. Registre um treino para começar.</p>'}
     <small>As séries são atribuídas ao grupo cadastrado no exercício. É um indicador de volume, não uma medida exata de estímulo por músculo.</small>
