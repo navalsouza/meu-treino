@@ -123,31 +123,47 @@
     sinalizarMudancaDados();
     const panel=$('#mt3Painel');
     if(panel?.open&&Date.now()-refreshAt>800){refreshAt=Date.now();drawPanel()}
-   }catch(err){status('Histórico não salvo: espaço insuficiente. Exporte um backup.',true)}
+   }catch(err){status('Histórico não salvo: espaço insuficiente. Exporte um backup.',true);throw err}
   }
  }
  // Encerra a sessão atual antes de avançar; dados terminados não poderão ser sobrescritos.
  function encerrarSessaoDaFicha(uid){
   if(!uid)return 0;
+  // Se o histórico não puder ser gravado, NÃO zera as séries nem avança.
   captureCompleted();
+  const before={};
+  for(const key of [H,ACTIVE,PRIMARY])before[key]=localStorage.getItem(key);
   const active=getActive(),key=active[uid],hist=getHistory();
   const item=hist.find(h=>h.key===key&&!h.finishedAt);
-  let total=0;
-  if(item){item.finishedAt=stamp();total=(item.exercises||[]).reduce((n,e)=>n+(e.sets||[]).length,0);save(H,hist)}
-  delete active[uid];save(ACTIVE,active);
-  // Mantém cargas e repetições, mas reinicia as marcações da sessão para permitir
-  // uma nova execução da mesma ficha até mesmo no mesmo dia.
-  const ficha=getCurrent().find(f=>f.uid===uid);
+  const ficha=getCurrent().find(f=>f.uid===uid),flags=[];
   if(ficha){
    for(const grupo of ficha.grupos||[])for(const ex of grupo.ex||[]){
-    for(const set of ex.sets||[])set.ok=false;
-    for(const rec of Object.values(ex.registrosOpcoes||{}))for(const set of rec.sets||[])set.ok=false;
+    for(const set of ex.sets||[])flags.push([set,!!set.ok]);
+    for(const rec of Object.values(ex.registrosOpcoes||{}))for(const set of rec.sets||[])flags.push([set,!!set.ok]);
    }
+  }
+  let total=0;
+  try{
+   if(item){
+    item.finishedAt=stamp();
+    total=(item.exercises||[]).reduce((n,e)=>n+(e.sets||[]).length,0);
+    save(H,hist);
+   }
+   delete active[uid];save(ACTIVE,active);
+   // Cargas e repetições continuam. Só a marcação de série concluída reinicia.
+   for(const [set] of flags)set.ok=false;
    updating=true;
    try{salvar()}finally{updating=false}
+   sinalizarMudancaDados();
+   return total;
+  }catch(err){
+   for(const [set,ok] of flags)set.ok=ok;
+   for(const [k,v] of Object.entries(before)){
+    try{if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,v)}
+    catch(rollbackErr){console.error('Falha na restauração de emergência',rollbackErr)}
+   }
+   throw new Error('A sessão não foi encerrada porque não foi possível preservar todos os registros. '+err.message);
   }
-  sinalizarMudancaDados();
-  return total;
  }
  function allSets(days=9999){
   const min=new Date();min.setDate(min.getDate()-days+1);
@@ -221,7 +237,7 @@ function fillAdvancedProgress(){
    const e=f.grupos[gi].ex[ei];
    const opts=typeof opcoesExercicio==='function'?opcoesExercicio(e):[{nome:e.nome}];
    for(let ai=0;ai<opts.length;ai++){
-    if(ai>0&&!getHistory().some(h=>h.fichaUid===f.uid&&(h.exercises||[]).some(x=>x.baseId===e.mt3id&&x.opcao===ai)))continue;
+    if(ai>0&&Number(e.opcaoAtiva)!==ai&&!(e.abasVisiveis||[]).includes(ai)&&!getHistory().some(h=>h.fichaUid===f.uid&&(h.exercises||[]).some(x=>x.baseId===e.mt3id&&x.opcao===ai)))continue;
     const option=document.createElement('option');
     option.value=[di,gi,ei,ai].join('|');
     option.textContent=(typeof rotuloTreino==='function'?rotuloTreino(di):'Ficha '+(di+1))+' · '+opts[ai].nome;
@@ -473,7 +489,7 @@ function recoveryAdvice(r={},groups=[]){
     <div id="mt3ProgressInfo" class="mt3-note" aria-live="polite"></div>
     <details class="mt3-subpanel"><summary>⏱ Descanso adaptativo (opcional)</summary>
      <div id="mt3RestInfo" class="mt3-note" aria-live="polite"></div>
-     <button type="button" id="mt3ApplyRest">Aplicar sugestão de descanso</button>
+     <button type="button" id="mt3ApplyRest" disabled>Aplicar sugestão de descanso</button>
     </details>
     <h3>Séries por grupo · últimos 7 dias</h3>
     ${rows.length?rows.map(([name,n])=>`<div class="mt3-bar"><div class="mt3-row"><b>${esc(name)}</b><span>${n} séries</span></div><div><i style="width:${Math.round(100*n/max)}%"></i></div></div>`).join(''):'<p>Ainda não há séries concluídas no histórico. Registre um treino para começar.</p>'}
