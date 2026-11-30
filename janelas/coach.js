@@ -1,0 +1,478 @@
+(function meuTreinoCoach(){
+ 'use strict';
+ const H='mt3_sessoes_v1',R='mt3_recuperacao_v1',P='mt3_fase_v1',M='mt3_medidas_v1';
+ const KEYS=[H,R,P,M];
+ const VERSION_DB='meu_treino_versoes_v1';
+ const PRIMARY='treino_cascata_timer_v1';
+ const $=(sel,root=document)=>root.querySelector(sel);
+ const $$=(sel,root=document)=>[...root.querySelectorAll(sel)];
+ const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const read=(k,defaultValue)=>{try{return JSON.parse(localStorage.getItem(k))??defaultValue}catch{return defaultValue}};
+ const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
+ const hoje=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
+ const stamp=()=>new Date().toISOString();
+ const num=v=>{const n=Number(String(v??'').replace(',','.'));return Number.isFinite(n)&&n>=0?n:0};
+ const money=n=>Number(n||0).toLocaleString('pt-BR',{maximumFractionDigits:1});
+ const norm=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ const getHistory=()=>{const v=read(H,[]);return Array.isArray(v)?v:[]};
+ const groupName=(g)=>String(g||'').trim()||'Outros';
+ const toInt=x=>Math.max(0,Math.round(num(x)));
+ const getCurrent=()=>typeof dados==='undefined'?[]:dados;
+ let lastError='',updating=false,decorating=false,refreshAt=0;
+ function status(t,warning=false){lastError=warning?t:'';const el=$('#mt3Status');if(el){el.textContent=t;el.style.color=warning?'#fca5a5':'#86efac'}}
+ function generateId(){return 'ex_'+(crypto.randomUUID?.()||Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,12))}
+ function ensureIds(){
+  let changed=false;
+  for(const ficha of getCurrent())for(const group of ficha.grupos||[])for(const ex of group.ex||[]){
+   if(!ex.mt3id){ex.mt3id=generateId();changed=true}
+  }
+  if(changed){
+   try{localStorage.setItem(PRIMARY,JSON.stringify(getCurrent()))}
+   catch(err){console.warn('Não foi possível registrar identificadores estáveis',err)}
+  }
+ }
+ // Um registro por data e ficha. As opções do mesmo exercício são guardadas separadamente.
+ function captureCompleted(){
+  if(updating)return;
+  const today=hoje(),all=getCurrent(),history=getHistory();
+  let changed=false;
+  for(let fi=0;fi<all.length;fi++){
+   const f=all[fi];if(!f?.uid)continue;
+   const exercises=[];
+   for(const g of f.grupos||[])for(const ex of g.ex||[]){
+    const opts=typeof opcoesExercicio==='function'?opcoesExercicio(ex):[{nome:ex.nome}];
+    const active=Math.max(0,Math.min(opts.length-1,Number(ex.opcaoAtiva)||0));
+    const variants={...(ex.registrosOpcoes||{})};
+    variants[String(active)]={sets:ex.sets||[]};
+    for(const [k,value] of Object.entries(variants)){
+     const idx=Number(k);if(!Number.isInteger(idx)||idx<0||idx>=opts.length)continue;
+     const sets=(value?.sets||[]).map((serie,si)=>({
+       numero:si+1,kg:num(serie.kg),reps:toInt(serie.reps),
+       rir:serie.rir===''||serie.rir==null?null:Math.min(5,toInt(serie.rir)),
+       ok:!!serie.ok
+     })).filter(v=>v.ok);
+     if(!sets.length)continue;
+     exercises.push({id:(ex.mt3id||`pos_${g.nome}_${ex.nome}`)+'_'+idx,
+      baseId:ex.mt3id||'',opcao:idx,nome:opts[idx].nome||ex.nome,
+      grupo:groupName(g.nome),sets});
+    }
+   }
+   const key=today+'|'+f.uid;
+   const found=history.findIndex(h=>h.key===key);
+   if(!exercises.length&&found<0)continue;
+   const entry={key,date:today,fichaUid:f.uid,fichaNome:f.nomePersonalizado||f.dia||`Ficha ${fi+1}`,exercises};
+   const prev=found<0?null:history[found];
+   if(prev&&JSON.stringify(prev.exercises)===JSON.stringify(exercises)&&prev.fichaNome===entry.fichaNome)continue;
+   entry.updatedAt=stamp();
+   if(found<0)history.push(entry);else history[found]=entry;
+   changed=true;
+  }
+  if(changed){try{save(H,history)}catch(err){status('Histórico não salvo: espaço insuficiente. Exporte um backup.',true)}}
+ }
+ function allSets(days=9999){
+  const min=new Date();min.setDate(min.getDate()-days+1);
+  const d0=`${min.getFullYear()}-${String(min.getMonth()+1).padStart(2,'0')}-${String(min.getDate()).padStart(2,'0')}`;
+  return getHistory().filter(h=>h.date>=d0).flatMap(h=>(h.exercises||[]).flatMap(e=>(e.sets||[]).map(s=>({...s,date:h.date,grupo:e.grupo,nome:e.nome,baseId:e.baseId,opcao:e.opcao,uid:h.fichaUid,ficha:h.fichaNome}))));
+ }
+ function lastOfExercise(fichaUid,exId,option){
+  for(const entry of getHistory().slice().sort((a,b)=>b.date.localeCompare(a.date))){
+   if(entry.fichaUid!==fichaUid||entry.date>=hoje())continue;
+   const x=(entry.exercises||[]).find(x=>x.baseId===exId&&x.opcao===option);
+   if(x)return {...x,date:entry.date};
+  }
+  return null;
+ }
+ function nextProgress(e,f,gi,ei){
+  const active=Number(e.opcaoAtiva)||0;
+  const prev=lastOfExercise(f.uid,e.mt3id,active);
+  const sets=(e.sets||[]).filter(v=>v.ok&&num(v.kg)>0&&toInt(v.reps)>0);
+  const reps=String(e.reps||'').match(/(\d+)\s*[-–]\s*(\d+)/);
+  const upper=reps?Number(reps[2]):null;
+  const lower=reps?Number(reps[1]):null;
+  if(!sets.length){
+   if(prev){const best=prev.sets.reduce((a,b)=>a.kg>=b.kg?a:b,prev.sets[0]);return 'Último registro ('+prev.date.slice(8,10)+'/'+prev.date.slice(5,7)+'): '+money(best.kg)+' kg × '+best.reps+' rep. Mantenha boa técnica.'}
+   return 'Registre suas séries para receber sugestões de progressão com base no desempenho real.';
+  }
+  const working=sets.map(s=>num(s.kg));const same=working.every(v=>v===working[0]);
+  const ready=!!upper&&sets.length>=Math.max(1,Number(e.series)||1)&&sets.every(s=>toInt(s.reps)>=upper);
+  const effort=sets.every(s=>s.rir===null||s.rir>=1);
+  if(ready&&same&&effort)return 'Você alcançou o topo da faixa ('+upper+' rep.). Se manteve a técnica, considere a menor subida de carga disponível no próximo treino.';
+  if(ready&&!effort)return 'Topo de repetições atingido, mas houve esforço máximo (RIR 0). Considere repetir a carga antes de aumentar.';
+  if(lower&&sets.some(s=>toInt(s.reps)<lower))return 'Algumas séries ficaram abaixo de '+lower+' repetições. Priorize recuperação, execução e ajuste de carga.';
+  if(upper)return 'Objetivo: progredir gradualmente até '+upper+' repetições com boa forma antes de subir a carga.';
+  return 'Registre carga, repetições e RIR; aumente a exigência gradualmente, conforme sua recuperação.';
+ }
+ function injectStyle(){
+  if($('#mt3Styles'))return;
+  const st=document.createElement('style');st.id='mt3Styles';
+  st.textContent=`
+  .mt3-wrap{background:#121f35;border:1px solid #365073;border-radius:17px;margin:18px 0;padding:14px;color:#e2e8f0}
+  .mt3-wrap>summary{font-size:16px;font-weight:800;cursor:pointer;color:#eef5ff}
+  .mt3-wrap h3{font-size:14px;margin:15px 0 8px;color:#dceaff}
+  .mt3-wrap p,.mt3-wrap small{font-size:12px;color:#a9bbd5;line-height:1.5}
+  .mt3-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:11px 0}
+  .mt3-metric{border:1px solid #314561;border-radius:11px;padding:11px;background:#0b1729}
+  .mt3-metric strong{display:block;font-size:22px;color:#fff;margin:5px 0}
+  .mt3-metric span{font-size:11px;color:#9bb4d8}
+  .mt3-bar{margin:7px 0 11px}.mt3-bar>div{height:7px;background:#293b56;border-radius:99px;overflow:hidden}.mt3-bar i{display:block;height:7px;background:#467deb;border-radius:99px}
+  .mt3-row{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;margin:6px 0}
+  .mt3-actions{display:flex;flex-wrap:wrap;gap:7px;margin:9px 0}
+  .mt3-actions button{font-size:12px;padding:9px 10px;border-radius:9px}
+  .mt3-wrap label{display:grid;gap:4px;font-size:12px;margin:7px 0;color:#bfcfe5}
+  .mt3-wrap input,.mt3-wrap select{width:100%;box-sizing:border-box;background:#0b1729;color:white;border:1px solid #405878;border-radius:8px;padding:9px}
+  .mt3-note{border:1px solid #34516a;border-radius:9px;background:#0a182a;padding:9px;margin:8px 0;font-size:12px;line-height:1.45}
+  .mt3-history{max-height:300px;overflow:auto}.mt3-history-item{padding:8px;border-bottom:1px solid #30435f;font-size:12px}
+  .mt3-cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:8px 0}
+  .mt3-date{text-align:center;padding:7px 0;font-size:10px;border:1px solid #2a405f;border-radius:6px;color:#6d83a5}
+  .mt3-date.done{background:#215c91;border-color:#75b9fc;color:white}
+  .mt3-readiness{font-size:12px;color:#bfdbfe;margin-top:7px}
+  .mt3-rir{display:flex;align-items:center;gap:6px;margin:3px 0 7px 2px}
+  .mt3-rir span{font-size:10px;color:#9fb4d2}.mt3-rir select{max-width:116px;font-size:11px;background:#111f35;border:1px solid #344a66;border-radius:6px;color:#e2e8f0;padding:5px}
+  .mt3-progress{font-size:11px;color:#b9d9ff;line-height:1.5;border-left:3px solid #547eea;background:#15253b;padding:9px;margin:10px 0}
+  .mt3-move{display:flex;gap:6px;padding:4px 12px 7px;background:#111d31}
+  .mt3-move button{font-size:11px;padding:5px 11px;background:#263a56}
+  .mt3-move button:disabled{opacity:.3}
+  @media (max-width:370px){.mt3-grid{grid-template-columns:1fr}}
+  `;
+  document.head.appendChild(st);
+ }
+ function makePanel(){
+  if($('#mt3Painel'))return;
+  injectStyle();
+  const app=$('#app');if(!app)return;
+  const panel=document.createElement('details');panel.className='mt3-wrap';panel.id='mt3Painel';
+  panel.innerHTML='<summary>📈 Evolução e treino inteligente</summary><div id="mt3Body"><p>Abra este painel para ver seus dados e recomendações.</p></div>';
+  app.parentNode.insertBefore(panel,app);
+  panel.addEventListener('toggle',()=>{if(panel.open)drawPanel()});
+ }
+ function drawPanel(){
+  const host=$('#mt3Body');if(!host)return;
+  const weekly=allSets(7),monthly=allSets(28),records=getHistory().filter(h=>(h.exercises||[]).some(x=>x.sets.length));
+  const byGroup={};
+  for(const s of weekly)byGroup[s.grupo]=(byGroup[s.grupo]||0)+1;
+  const rows=Object.entries(byGroup).sort((a,b)=>b[1]-a[1]).slice(0,14);
+  const max=rows.length?Math.max(...rows.map(r=>r[1])):1;
+  const bestByName=new Map();
+  for(const s of allSets(3650)){
+   if(s.kg<=0)continue;
+   const key=norm(s.nome);
+   const other=bestByName.get(key);if(!other||other.kg<s.kg)bestByName.set(key,s);
+  }
+  const weekVol=weekly.reduce((a,s)=>a+s.kg*s.reps,0);
+  const currentPhase=read(P,null);
+  const recovery=read(R,{})[hoje()]||{};
+  const measures=read(M,[]);const lastMeasure=measures[measures.length-1];
+  const todaySessions=records.filter(h=>h.date===hoje()).length;
+  const x=records.slice().sort((a,b)=>String(b.updatedAt||b.date).localeCompare(String(a.updatedAt||a.date))).slice(0,12);
+  const calDone=new Set(records.map(h=>h.date));
+  const today=new Date();const days=[];
+  for(let k=34;k>=0;k--){const d=new Date(today);d.setDate(today.getDate()-k);const str=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;days.push({date:str,label:String(d.getDate()),done:calDone.has(str)})}
+  const opts=['Peitoral superior','Peito','Deltoide lateral','Ombros','Costas','Bíceps','Tríceps','Glúteos','Quadríceps','Posterior','Panturrilhas','Abdômen'];
+  const phaseDays=currentPhase?Math.max(0,Math.floor((new Date(hoje()+'T12:00')-new Date(currentPhase.start+'T12:00'))/86400000)):0;
+  host.innerHTML=`
+    <div class="mt3-grid">
+     <div class="mt3-metric"><span>Séries concluídas · 7 dias</span><strong>${weekly.length}</strong><span>${Object.keys(byGroup).length} grupos estimulados</span></div>
+     <div class="mt3-metric"><span>Sessões com registros</span><strong>${records.length}</strong><span>${todaySessions} hoje</span></div>
+     <div class="mt3-metric"><span>Volume registrado · 7 dias</span><strong>${money(weekVol)}</strong><span>kg × repetições (estimativa)</span></div>
+     <div class="mt3-metric"><span>Recordes de carga</span><strong>${bestByName.size}</strong><span>exercícios com cargas registradas</span></div>
+    </div>
+    <h3>Séries por grupo · últimos 7 dias</h3>
+    ${rows.length?rows.map(([name,n])=>`<div class="mt3-bar"><div class="mt3-row"><b>${esc(name)}</b><span>${n} séries</span></div><div><i style="width:${Math.round(100*n/max)}%"></i></div></div>`).join(''):'<p>Ainda não há séries concluídas no histórico. Registre um treino para começar.</p>'}
+    <small>As séries são atribuídas ao grupo cadastrado no exercício. É um indicador de volume, não uma medida exata de estímulo por músculo.</small>
+    <h3>Mapa muscular semanal · por regiões</h3>
+    <div class="mt3-grid">${['Peito','Costas','Ombros','Bíceps','Tríceps','Quadríceps','Posterior','Glúteos','Panturrilhas','Abdômen'].map(label=>{
+       const n=Object.entries(byGroup).reduce((a,[key,v])=>a+(norm(key).includes(norm(label).slice(0,5))?v:0),0);
+       return `<div class="mt3-metric"><span>${label}</span><strong>${n}</strong><span>séries registradas</span></div>`
+    }).join('')}</div>
+    <small>Este resumo por região não substitui as imagens anatômicas fixas de cada exercício.</small>
+    <h3>Calendário · últimos 35 dias</h3>
+    <div class="mt3-cal">${days.map(d=>`<div class="mt3-date ${d.done?'done':''}" title="${d.date}">${d.label}</div>`).join('')}</div>
+    <h3>Últimas sessões</h3>
+    <div class="mt3-history">${x.length?x.map(h=>{
+      const done=h.exercises.reduce((a,e)=>a+e.sets.length,0);
+      return `<div class="mt3-history-item">${esc(h.date)} · ${esc(h.fichaNome)} · <b>${done} séries</b> · ${h.exercises.length} exercícios</div>`
+     }).join(''):'<p>Nenhuma sessão registrada ainda.</p>'}</div>
+    <div class="mt3-actions"><button type="button" id="mt3CSV">↓ Exportar histórico CSV</button><button type="button" id="mt3Snapshot">📦 Guardar versão dos registros</button><button type="button" id="mt3Validate">✓ Conferir backup JSON</button></div>
+    <input type="file" id="mt3BackupInput" accept=".json,application/json" hidden>
+    <div id="mt3Status" class="mt3-readiness" role="status"></div>
+    <h3>Fase de especialização</h3>
+    <p>Escolha uma região prioritária. O sistema acompanha as séries realizadas; não muda automaticamente sua divisão ou cargas.</p>
+    <div class="mt3-grid">
+     <label>Foco muscular<select id="mt3Focus">${opts.map(o=>`<option value="${esc(o)}" ${currentPhase?.focus===o?'selected':''}>${esc(o)}</option>`).join('')}</select></label>
+     <label>Duração<select id="mt3Weeks">${[4,6,8].map(n=>`<option value="${n}" ${currentPhase?.weeks===n?'selected':''}>${n} semanas</option>`).join('')}</select></label>
+    </div>
+    <div class="mt3-actions"><button type="button" id="mt3StartPhase">${currentPhase?'Reiniciar fase':'Iniciar fase'}</button><button type="button" id="mt3EndPhase" ${!currentPhase?'disabled':''}>Encerrar fase</button></div>
+    <div class="mt3-note">${currentPhase?`Foco: <b>${esc(currentPhase.focus)}</b> · Dia ${phaseDays+1} de ${currentPhase.weeks*7}. Compare sua evolução e recuperação a cada semana.`:'Sem fase ativa. Você pode continuar suas fichas normalmente.'}</div>
+    <h3>Recuperação de hoje</h3>
+    <div class="mt3-grid">
+      <label>Energia<select id="mt3Energy">${[1,2,3,4,5].map(n=>`<option value="${n}" ${Number(recovery.energia||3)===n?'selected':''}>${n}/5</option>`).join('')}</select></label>
+      <label>Qualidade do sono<select id="mt3Sleep">${[1,2,3,4,5].map(n=>`<option value="${n}" ${Number(recovery.sono||3)===n?'selected':''}>${n}/5</option>`).join('')}</select></label>
+      <label>Dor muscular<select id="mt3Soreness">${[1,2,3,4,5].map(n=>`<option value="${n}" ${Number(recovery.dor||1)===n?'selected':''}>${n}/5</option>`).join('')}</select></label>
+    </div>
+    <div class="mt3-actions"><button type="button" id="mt3SaveRecovery">Salvar recuperação</button></div>
+    <div class="mt3-note">${recovery.energia<=2||recovery.dor>=4?'A recuperação parece limitada. Considere ajustar volume ou carga e priorizar descanso.':'Use estes indicadores como contexto, não como diagnóstico.'}</div>
+    <h3>Medidas corporais</h3>
+    <div class="mt3-grid">
+      <label>Peso (kg)<input id="mt3Weight" type="number" min="0" step="0.1" value="${esc(lastMeasure?.peso||'')}"></label>
+      <label>Cintura (cm)<input id="mt3Waist" type="number" min="0" step="0.1" value="${esc(lastMeasure?.cintura||'')}"></label>
+      <label>Peito (cm)<input id="mt3Chest" type="number" min="0" step="0.1" value="${esc(lastMeasure?.peito||'')}"></label>
+      <label>Braço (cm)<input id="mt3Arm" type="number" min="0" step="0.1" value="${esc(lastMeasure?.braco||'')}"></label>
+    </div>
+    <div class="mt3-actions"><button type="button" id="mt3SaveMeasure">Salvar medidas de hoje</button></div>
+    <small>Registros: ${measures.length}. Anote em condições semelhantes para comparar a evolução.</small>
+    <h3>Armazenamento e mídias</h3>
+    <div class="mt3-actions"><button type="button" id="mt3Storage">Verificar espaço</button><button type="button" id="mt3Duplicates">Verificar mídias repetidas</button><button type="button" id="mt3Versions">Versões salvas</button></div>
+    <div id="mt3StorageResult" class="mt3-note">A verificação é somente leitura: nenhuma foto ou vídeo será excluído.</div>
+    <p>Faça regularmente o backup completo em <b>Ajustes → Exportar backup</b>. As versões internas deste painel guardam registros e metas, não cópias de vídeos ou imagens.</p>
+  `;
+  $('#mt3CSV')?.addEventListener('click',downloadCSV);
+  $('#mt3Snapshot')?.addEventListener('click',async()=>{try{await createVersion('Versão manual');status('✓ Versão de registros guardada, sem mídias.')}catch(e){status(e.message,true)}});
+  $('#mt3Validate')?.addEventListener('click',()=>$('#mt3BackupInput')?.click());
+  $('#mt3BackupInput')?.addEventListener('change',async e=>{
+   const file=e.target.files?.[0];if(!file)return;
+   try{
+    const obj=JSON.parse(await file.text());
+    if(typeof conferirObjetoBackup==='function')conferirObjetoBackup(obj);
+    status(`✓ Backup compatível: ${obj.midias?.length||0} mídias e registros JSON válidos. Nenhum dado foi substituído.`);
+   }catch(err){status('Não foi possível validar: '+err.message,true)}
+   e.target.value='';
+  });
+  $('#mt3StartPhase')?.addEventListener('click',()=>{
+   save(P,{focus:$('#mt3Focus').value,weeks:Number($('#mt3Weeks').value),start:hoje()});drawPanel();
+  });
+  $('#mt3EndPhase')?.addEventListener('click',()=>{if(confirm('Encerrar esta fase de especialização?')){localStorage.removeItem(P);drawPanel()}});
+  $('#mt3SaveRecovery')?.addEventListener('click',()=>{
+   const a=read(R,{});
+   a[hoje()]={energia:Number($('#mt3Energy').value),sono:Number($('#mt3Sleep').value),dor:Number($('#mt3Soreness').value)};
+   save(R,a);drawPanel();
+  });
+  $('#mt3SaveMeasure')?.addEventListener('click',()=>{
+   const a=read(M,[]),row={data:hoje(),peso:num($('#mt3Weight').value),cintura:num($('#mt3Waist').value),peito:num($('#mt3Chest').value),braco:num($('#mt3Arm').value)};
+   if(a.some(x=>x.data===row.data)){const i=a.findIndex(x=>x.data===row.data);a[i]=row}
+   else a.push(row);
+   save(M,a);drawPanel();
+  });
+  $('#mt3Storage')?.addEventListener('click',checkStorage);
+  $('#mt3Duplicates')?.addEventListener('click',checkDuplicates);
+  $('#mt3Versions')?.addEventListener('click',showVersions);
+  if(lastError)status(lastError,true);
+ }
+ function downloadCSV(){
+  const lines=[['Data','Ficha','Grupo','Exercício','Série','Carga (kg)','Repetições','RIR']];
+  for(const s of allSets(36500))lines.push([s.date,s.ficha,s.grupo,s.nome,s.numero,s.kg,s.reps,s.rir??'']);
+  const csv='\uFEFF'+lines.map(row=>row.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(';')).join('\r\n');
+  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download='historico-meu-treino-'+hoje()+'.csv';a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),10000);
+ }
+ function decorateExercise(){
+  const current=getCurrent()[typeof vistaTreino==='number'?vistaTreino:0];
+  if(!current)return;
+  $$('.group','#app' instanceof Object?document:document); // no-op for compatibility with older browsers
+  $$('#app .group').forEach((groupEl,gi)=>{
+   const group=current.grupos?.[gi];if(!group)return;
+   $$('.exercise',groupEl).forEach((el,ei)=>{
+    const e=group.ex?.[ei];if(!e)return;
+    const rowList=$$('.series',el);
+    rowList.forEach((row,i)=>{
+     if($('.mt3-rir',row)||!e.sets?.[i])return;
+     const tag=document.createElement('label');tag.className='mt3-rir';
+     const title=document.createElement('span');title.textContent='RIR (repetições em reserva)';
+     const select=document.createElement('select');select.setAttribute('aria-label','RIR série '+(i+1));
+     const empty=document.createElement('option');empty.value='';empty.textContent='Não informado';select.appendChild(empty);
+     for(let n=0;n<=5;n++){const opt=document.createElement('option');opt.value=String(n);opt.textContent=n===5?'5+':String(n);select.appendChild(opt)}
+     select.value=e.sets[i].rir==null?'':String(Math.min(5,toInt(e.sets[i].rir)));
+     select.addEventListener('change',()=>{
+      e.sets[i].rir=select.value===''?null:Number(select.value);
+      try{salvar()}catch(err){status('Não foi possível salvar RIR: '+err.message,true)}
+     });
+     tag.append(title,select);row.insertAdjacentElement('afterend',tag);
+    });
+    const near=$('.desc-ajuda',el)||$('.timerbox',el);
+    if(near&&!$('.mt3-progress',el)){
+     const p=document.createElement('div');p.className='mt3-progress';
+     p.textContent=nextProgress(e,current,gi,ei);
+     near.insertAdjacentElement('afterend',p);
+    }
+    const header=$('.ex-summary',el);
+    if(header&&group.ex.length>1&&!$('.mt3-move',el)){
+     const tools=document.createElement('div');tools.className='mt3-move';
+     for(const dir of [-1,1]){
+      const b=document.createElement('button');b.type='button';b.textContent=dir<0?'↑ Subir':'↓ Descer';
+      b.disabled=ei+dir<0||ei+dir>=group.ex.length;
+      b.addEventListener('click',()=>moveExercise(typeof vistaTreino==='number'?vistaTreino:0,gi,ei,dir));
+      tools.appendChild(b);
+     }
+     header.insertAdjacentElement('afterend',tools);
+    }
+   });
+  });
+ }
+ async function moveExercise(di,gi,index,dir){
+  const other=index+dir;
+  if(updating||other<0||other>=getCurrent()[di]?.grupos?.[gi]?.ex?.length)return;
+  updating=true;const f=getCurrent()[di],g=f.grupos[gi];
+  const before=JSON.stringify(g.ex),ids=[];
+  try{
+   if(typeof bancoFotos!=='function'||typeof lerTodasAsMidias!=='function'||typeof midiaPosicional!=='function')throw new Error('Armazenamento de mídias indisponível');
+   if(typeof midiaSomenteLocal!=='undefined'&&midiaSomenteLocal)throw new Error('Este modo de armazenamento não suporta mover exercícios com segurança.');
+   const db=await bancoFotos(),all=await lerTodasAsMidias();
+   const moving=all.filter(item=>{
+    const m=midiaPosicional(item.id,getCurrent().length);
+    if(!m||m.dia!==di)return false;
+    const parts=/^-(\d+)-(\d+)(.*)$/.exec(m.sufixo);
+    return parts&&Number(parts[1])===gi&&(Number(parts[2])===index||Number(parts[2])===other);
+   });
+   const targets=new Map();
+   for(const item of moving){
+    const m=midiaPosicional(item.id,getCurrent().length),parts=/^-(\d+)-(\d+)(.*)$/.exec(m.sufixo);
+    const next=Number(parts[2])===index?other:index;
+    const to=m.prefixo+di+'-'+gi+'-'+next+parts[3];
+    targets.set(to,item.blob);ids.push(item.id);
+   }
+   await new Promise((resolve,reject)=>{
+    const tx=db.transaction(FOTO_STORE,'readwrite'),store=tx.objectStore(FOTO_STORE);
+    for(const id of ids)store.delete(id);
+    for(const [id,blob] of targets)store.put(blob,id);
+    tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error||new Error('Falha ao mover arquivos'));tx.onabort=()=>reject(tx.error||new Error('Transação cancelada'));
+   });
+   try{
+    [g.ex[index],g.ex[other]]=[g.ex[other],g.ex[index]];
+    salvar();
+   }catch(err){
+    g.ex=JSON.parse(before);
+    await new Promise((resolve,reject)=>{
+     const tx=db.transaction(FOTO_STORE,'readwrite'),store=tx.objectStore(FOTO_STORE);
+     for(const id of targets.keys())store.delete(id);
+     for(const item of moving)store.put(item.blob,item.id);
+     tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error||new Error('Rollback falhou'));
+    });
+    throw err;
+   }
+   window.dispatchEvent(new Event('meu-treino-midias-alteradas'));
+   render();
+  }catch(err){alert('Não foi possível reorganizar este exercício: '+err.message+'. Nenhum arquivo deve ser apagado; confira o backup antes de tentar novamente.')}
+  finally{updating=false}
+ }
+ function openVersionsDb(){
+  return new Promise((resolve,reject)=>{
+   if(!('indexedDB' in window)){reject(new Error('IndexedDB indisponível'));return}
+   const req=indexedDB.open(VERSION_DB,1);
+   req.onupgradeneeded=()=>req.result.createObjectStore('versoes',{keyPath:'id'});
+   req.onsuccess=()=>resolve(req.result);
+   req.onerror=()=>reject(req.error||new Error('Falha ao abrir histórico de versões'));
+  });
+ }
+ async function createVersion(label='Registros'){
+  const db=await openVersionsDb();
+  const keys=[H,R,P,M],data={};
+  for(const k of keys)data[k]=localStorage.getItem(k);
+  const id=stamp();
+  await new Promise((resolve,reject)=>{
+   const tx=db.transaction('versoes','readwrite'),store=tx.objectStore('versoes');
+   store.put({id,label,data});
+   tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error||new Error('Falha ao salvar versão'));
+  });
+  const all=await listVersions(db);
+  if(all.length>7)await new Promise((resolve,reject)=>{
+   const tx=db.transaction('versoes','readwrite'),store=tx.objectStore('versoes');
+   for(const x of all.slice(0,-7))store.delete(x.id);
+   tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
+  });
+  db.close();
+ }
+ async function listVersions(db){
+  return new Promise((resolve,reject)=>{
+   const tx=db.transaction('versoes','readonly'),req=tx.objectStore('versoes').getAll();
+   req.onsuccess=()=>resolve((req.result||[]).sort((a,b)=>a.id.localeCompare(b.id)));
+   req.onerror=()=>reject(req.error);
+  });
+ }
+ async function showVersions(){
+  const el=$('#mt3StorageResult');if(!el)return;
+  try{
+   const db=await openVersionsDb(),all=await listVersions(db);db.close();
+   el.replaceChildren();
+   const title=document.createElement('div');title.textContent='Versões internas de histórico e metas (sem mídias):';el.appendChild(title);
+   for(const item of all.slice().reverse()){
+    const btn=document.createElement('button');btn.type='button';btn.textContent='Restaurar registros · '+new Date(item.id).toLocaleString('pt-BR');
+    btn.style.cssText='display:block;margin:6px 0;font-size:11px';
+    btn.onclick=async()=>{
+     if(!confirm('Restaurar somente histórico, recuperação, fase e medidas deste momento? Fichas, fotos e vídeos não serão alterados.'))return;
+     try{
+      await createVersion('Antes de restaurar registros');
+      for(const k of KEYS){const val=item.data[k];if(val==null)localStorage.removeItem(k);else localStorage.setItem(k,val)}
+      drawPanel();
+     }catch(err){status('Falha ao restaurar registros: '+err.message,true)}
+    };
+    el.appendChild(btn);
+   }
+   if(!all.length)el.textContent='Nenhuma versão interna. Use Guardar versão dos registros.';
+  }catch(err){el.textContent='Versões indisponíveis: '+err.message}
+ }
+ async function checkStorage(){
+  const el=$('#mt3StorageResult');if(!el)return;
+  el.textContent='Verificando armazenamento...';
+  try{
+   const estimate=await navigator.storage?.estimate?.();
+   const all=await lerTodasAsMidias();
+   const bytes=all.reduce((a,x)=>a+(x.blob?.size||0),0);
+   const videos=all.filter(x=>x.blob?.type?.startsWith('video/')).length;
+   const quota=estimate?.quota?money(estimate.quota/1048576)+' MB':'não informado';
+   const used=estimate?.usage?money(estimate.usage/1048576)+' MB':'não informado';
+   el.textContent=`${all.length} mídias (${videos} vídeos) · ${money(bytes/1048576)} MB de arquivos. Uso do navegador: ${used}; capacidade estimada: ${quota}.`;
+  }catch(err){el.textContent='Não foi possível verificar: '+err.message}
+ }
+ async function checkDuplicates(){
+  const el=$('#mt3StorageResult');if(!el)return;
+  el.textContent='Verificando possíveis duplicatas sem excluir nada...';
+  try{
+   const all=await lerTodasAsMidias(),candidates=new Map(),matches=[];
+   for(const it of all){
+    const b=it.blob;if(!b||b.size>40*1048576)continue;
+    const key=b.size+'|'+b.type;
+    const list=candidates.get(key)||[];list.push(it);candidates.set(key,list);
+   }
+   for(const group of candidates.values()){
+    if(group.length<2)continue;
+    const byHash=new Map();
+    for(const it of group){
+     const digest=await crypto.subtle.digest('SHA-256',await it.blob.arrayBuffer());
+     const hash=[...new Uint8Array(digest)].map(v=>v.toString(16).padStart(2,'0')).join('');
+     const prev=byHash.get(hash)||[];prev.push(it.id);byHash.set(hash,prev);
+    }
+    for(const list of byHash.values())if(list.length>1)matches.push(list);
+   }
+   el.textContent=matches.length?`Foram encontrados ${matches.length} grupos com arquivos idênticos (até 40 MB cada). Nenhum arquivo foi removido. IDs: `+matches.map(g=>g.join(' / ')).join(' | '):'Nenhuma duplicata idêntica encontrada entre arquivos até 40 MB. Vídeos maiores não foram analisados.';
+  }catch(err){el.textContent='Não foi possível conferir duplicatas: '+err.message}
+ }
+ function decorate(){
+  if(decorating)return;
+  decorating=true;
+  try{makePanel();decorateExercise()}
+  finally{decorating=false}
+ }
+ if(typeof salvar!=='function'||typeof render!=='function'||typeof dados==='undefined')return;
+ ensureIds();
+ const oldSave=salvar;
+ salvar=function(...args){
+  const value=oldSave.apply(this,args);
+  try{captureCompleted()}catch(err){console.warn('Falha no histórico',err)}
+  return value;
+ };
+ const oldRender=render;
+ render=function(...args){
+  const value=oldRender.apply(this,args);
+  try{decorate()}catch(err){console.error('Painel indisponível',err)}
+  return value;
+ };
+ try{captureCompleted();decorate()}catch(err){console.warn('Painel de treino não iniciado',err)}
+ const advance=$('#avancarTreino');
+ advance?.addEventListener('click',()=>{createVersion('Fim da sessão').catch(err=>console.warn('Versão não gravada:',err))});
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&typeof T!=='undefined'&&T.rodando&&typeof tick==='function')tick()});
+ // As versões internas guardam dados de acompanhamento; backup completo continua em Ajustes.
+ const last=read('mt3_snapshot_ultimo',null);
+ if(!last||Date.now()-Number(last)>24*3600*1000){
+  createVersion('Registro periódico').then(()=>localStorage.setItem('mt3_snapshot_ultimo',String(Date.now()))).catch(err=>console.warn('Versões indisponíveis',err));
+ }
+})();
