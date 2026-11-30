@@ -308,7 +308,7 @@ button,input,textarea{font-family:inherit}button{touch-action:manipulation}
   <div id="descansosStatus" class="small" role="status" aria-live="polite"></div>
  </section>
  <section class="backup-panel" aria-label="Backup dos seus treinos">
-  <h2>Backup dos dados <span class="small" style="color:#86efac;font-size:12px">v2.3 · abas personalizadas</span></h2><p class="small">Exporte antes de atualizar ou trocar de celular. Inclui cargas, séries e imagens.</p>
+  <h2>Backup dos dados <span class="small" style="color:#86efac;font-size:12px">com histórico de sessões e mídias</span></h2><p class="small">Exporte antes de atualizar ou trocar de celular. Inclui cargas, séries e imagens.</p>
   <div class="backup-commands"><button id="exportarBackup" type="button">↓ Exportar backup</button><button id="importarBackup" type="button" class="alt">↑ Restaurar</button></div>
   <input id="backupArquivo" type="file" accept=".json,application/json" hidden><div id="backupStatus" class="backup-status" role="status" aria-live="polite"></div>
   <p class="small">A restauração substitui os registros atuais. Salve uma cópia primeiro.</p>
@@ -1762,7 +1762,7 @@ let backupEmCurso=false;
 function statusBackup(m,erro=false){$backupStatus.textContent=m;$backupStatus.style.color=erro?'#fca5a5':'#86efac'}
 function bloquearBackup(sim){backupEmCurso=sim;$backupExportar.disabled=sim;$backupImportar.disabled=sim}
 function chavesDoTreino(){
- const chaves=[KEY,LIBKEY,PLANO_KEY,CICLO_KEY];
+ const chaves=[KEY,LIBKEY,PLANO_KEY,CICLO_KEY,'mt3_sessoes_v1','mt3_recuperacao_v1','mt3_fase_v1','mt3_medidas_v1'];
  for(let i=0;i<localStorage.length;i++){
   const k=localStorage.key(i);
   if(k && (k.startsWith('backup_treino_antes_plano_')||k.startsWith('backup_biblioteca_antes_plano_')))chaves.push(k);
@@ -1812,7 +1812,7 @@ async function gerarObjetoBackup(){
 }
 function baixarObjetoBackup(obj){
  const arquivo=new Blob([JSON.stringify(obj)],{type:'application/json'});
- const nome='backup-meu-treino-'+new Date().toISOString().slice(0,10)+'.json';
+ const nome='backup-meu-treino-'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+'.json';
  const url=URL.createObjectURL(arquivo),a=document.createElement('a');
  a.href=url;a.download=nome;document.body.appendChild(a);a.click();a.remove();
  setTimeout(()=>URL.revokeObjectURL(url),60000);
@@ -1836,7 +1836,7 @@ function conferirObjetoBackup(obj){
  const dias=JSON.parse(raw);
  if(!Array.isArray(dias)||!dias.every(d=>d&&typeof d.dia==='string'&&Array.isArray(d.grupos)))throw new Error('A estrutura dos treinos no backup é inválida');
  if(obj.armazenamento[LIBKEY]!==undefined){const b=JSON.parse(obj.armazenamento[LIBKEY]);if(!b||typeof b!=='object'||Array.isArray(b))throw new Error('Biblioteca muscular inválida')}
- for(const [k,v] of Object.entries(obj.armazenamento))if(typeof v!=='string'||![KEY,LIBKEY,PLANO_KEY,CICLO_KEY].includes(k)&&!k.startsWith('backup_treino_antes_plano_')&&!k.startsWith('backup_biblioteca_antes_plano_'))throw new Error('Chave inesperada ou inválida no backup');
+ for(const [k,v] of Object.entries(obj.armazenamento))if(typeof v!=='string'||![KEY,LIBKEY,PLANO_KEY,CICLO_KEY,'mt3_sessoes_v1','mt3_recuperacao_v1','mt3_fase_v1','mt3_medidas_v1'].includes(k)&&!k.startsWith('backup_treino_antes_plano_')&&!k.startsWith('backup_biblioteca_antes_plano_'))throw new Error('Chave inesperada ou inválida no backup');
  const ids=new Set();for(const m of obj.midias){if(!m||typeof m.id!=='string'||ids.has(m.id)||typeof m.conteudo!=='string'||!m.conteudo.startsWith('data:'))throw new Error('Mídia duplicada ou inválida');ids.add(m.id)}
  return dias;
 }
@@ -1917,5 +1917,6 @@ bancoFotos().catch(()=>{});
 </script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="./drive-sync.js"></script>
+<script src="./coach.js"></script>
 </body>
 </html>
