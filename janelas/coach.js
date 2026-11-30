@@ -239,8 +239,55 @@ function fillAdvancedProgress(){
   const first=document.createElement('strong');first.textContent=result.summary;
   const info=document.createElement('p');info.textContent=result.detail;
   host.append(first,info);
+  updateAdvancedRest();
  };
  select.onchange();
+}
+function restAdvice(f,e,ai=0){
+ const group=(f.grupos||[]).find(g=>(g.ex||[]).includes(e))?.nome||'';
+ const options=typeof opcoesExercicio==='function'?opcoesExercicio(e):[{nome:e.nome}];
+ const op=options[ai]||options[0];
+ const existing=typeof descansoDaOpcao==='function'?descansoDaOpcao(e,op.nome,group,ai):{series:Number(e.desc)||120,troca:Number(e.descTroca)||90};
+ let bump=0;
+ const notes=[];
+ const rec=read(R,{})[hoje()]||{};
+ if(Number(rec.energia)>0&&Number(rec.energia)<=2||Number(rec.sono)>0&&Number(rec.sono)<=2||Number(rec.dor)>=4){bump+=30;notes.push('recuperação limitada')}
+ const legs=/quadriceps|posterior|gluteo|perna|panturrilha|adutor|abdutor/.test(norm(group));
+ if(legs&&(rec.corrida==='forte'||rec.corrida==='moderada')){bump+=30;notes.push('corrida recente antes de pernas')}
+ const hist=getHistory().filter(h=>h.fichaUid===f.uid).sort((a,b)=>String(b.startedAt||b.updatedAt||b.date).localeCompare(String(a.startedAt||a.updatedAt||a.date)));
+ const last=hist.map(h=>(h.exercises||[]).find(x=>x.baseId===e.mt3id&&x.opcao===ai&&(x.sets||[]).length>=2)).find(Boolean);
+ if(last){
+  const items=last.sets.filter(x=>x.kg>0&&x.reps>0);
+  if(items.length>=2){
+   const first=items[0],lastSet=items[items.length-1];
+   if(Math.abs(lastSet.kg-first.kg)<.01&&lastSet.reps<first.reps*.8){bump+=30;notes.push('queda de repetições com a mesma carga')}
+  }
+  if(items.some(x=>x.rir===0)){bump+=15;notes.push('série próxima da falha')}
+ }
+ const recommended=Math.min(360,Math.max(existing.series,existing.series+bump));
+ return {series:existing.series,troca:existing.troca,recommended,
+  reason:notes.length?'Ajuste sugerido por '+notes.join(', ')+'.':'Sem indicadores suficientes de queda de rendimento; manter o intervalo atual é uma boa referência.',
+  changed:recommended>existing.series};
+}
+function updateAdvancedRest(){
+ const select=$('#mt3ProgressSelect'),host=$('#mt3RestInfo'),button=$('#mt3ApplyRest');if(!select||!host||!button)return;
+ const [di,gi,ei,ai]=select.value.split('|').map(Number);
+ const f=getCurrent()[di],e=f?.grupos?.[gi]?.ex?.[ei];if(!e){host.textContent='Exercício indisponível.';button.disabled=true;return}
+ const outcome=restAdvice(f,e,ai);
+ host.textContent='Entre séries: '+outcome.series+' s · Sugestão: '+outcome.recommended+' s. '+outcome.reason;
+ button.disabled=!outcome.changed;
+ button.textContent=outcome.changed?'Aplicar '+outcome.recommended+' s entre séries':'Manter descanso atual';
+ button.onclick=()=>{
+  if(!outcome.changed)return;
+  if(!confirm('Atualizar somente o intervalo entre séries deste exercício para '+outcome.recommended+' segundos?'))return;
+  if(ai===0)e.desc=outcome.recommended;
+  else{
+   e.descansosOpcoes ||= {};
+   e.descansosOpcoes[String(ai)]={series:outcome.recommended,troca:outcome.troca};
+  }
+  e.descansoPlanoVersao=typeof DESCANSO_VERSAO==='number'?DESCANSO_VERSAO:1;
+  salvar();render();drawPanel();
+ };
 }
  function injectStyle(){
   if($('#mt3Styles'))return;
@@ -256,6 +303,10 @@ function fillAdvancedProgress(){
   .mt3-metric span{font-size:11px;color:#9bb4d8}
   .mt3-bar{margin:7px 0 11px}.mt3-bar>div{height:7px;background:#293b56;border-radius:99px;overflow:hidden}.mt3-bar i{display:block;height:7px;background:#467deb;border-radius:99px}
   .mt3-row{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;margin:6px 0}
+  .mt3-subpanel{margin:9px 0;padding:9px;border:1px solid #2d4464;border-radius:10px;background:#0b182b}
+  .mt3-subpanel summary{font-size:12px;cursor:pointer;font-weight:700}
+  .mt3-subpanel button{font-size:12px;padding:9px;border-radius:8px}
+  .mt3-subpanel button:disabled{opacity:.48}
   .mt3-actions{display:flex;flex-wrap:wrap;gap:7px;margin:9px 0}
   .mt3-actions button{font-size:12px;padding:9px 10px;border-radius:9px}
   .mt3-wrap label{display:grid;gap:4px;font-size:12px;margin:7px 0;color:#bfcfe5}
@@ -420,6 +471,10 @@ function recoveryAdvice(r={},groups=[]){
     <h3>Progressão de cargas</h3>
     <label>Escolher exercício<select id="mt3ProgressSelect"></select></label>
     <div id="mt3ProgressInfo" class="mt3-note" aria-live="polite"></div>
+    <details class="mt3-subpanel"><summary>⏱ Descanso adaptativo (opcional)</summary>
+     <div id="mt3RestInfo" class="mt3-note" aria-live="polite"></div>
+     <button type="button" id="mt3ApplyRest">Aplicar sugestão de descanso</button>
+    </details>
     <h3>Séries por grupo · últimos 7 dias</h3>
     ${rows.length?rows.map(([name,n])=>`<div class="mt3-bar"><div class="mt3-row"><b>${esc(name)}</b><span>${n} séries</span></div><div><i style="width:${Math.round(100*n/max)}%"></i></div></div>`).join(''):'<p>Ainda não há séries concluídas no histórico. Registre um treino para começar.</p>'}
     <small>As séries são atribuídas ao grupo cadastrado no exercício. É um indicador de volume, não uma medida exata de estímulo por músculo.</small>
