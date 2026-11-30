@@ -264,6 +264,31 @@ button,input,textarea{font-family:inherit}button{touch-action:manipulation}
 .aba-win-actions button{flex:1;padding:10px 8px;font-size:12px}
 .aba-win-cancel{background:#334155}
 .aba-win-form small{font-size:11px;color:#9fb4d0}
+
+/* Séries em uma só linha: Série | Carga | Repetições | RIR.
+   Estilo compacto e responsivo, mantendo os registros anteriores. */
+.series-head,.series{
+ display:grid;
+ grid-template-columns:42px minmax(0,1.12fr) minmax(0,.89fr) minmax(0,.82fr);
+ gap:7px;
+ align-items:center;
+}
+.series-head{margin:0 0 5px;font-size:11px;color:#9baec8;text-align:center}
+.series{margin:7px 0}
+.series .concluir{width:42px;height:44px;min-width:0;border-radius:11px}
+.series .kg,.series .rp,.series .mt3-rir{
+ box-sizing:border-box;width:100%;height:44px;min-width:0;
+ background:#0d1728;border:1px solid #3e526c;border-radius:11px;
+ color:#f1f5f9;font-size:15px;padding:8px 9px;
+}
+.series .mt3-rir{padding:6px 5px;cursor:pointer;color:#fff}
+.series .kg:focus,.series .rp:focus,.series .mt3-rir:focus{outline:2px solid #60a5fa;outline-offset:1px}
+@media(max-width:385px){
+ .series-head,.series{grid-template-columns:38px minmax(0,1.08fr) minmax(0,.8fr) minmax(0,.73fr);gap:5px}
+ .series-head{font-size:10px}
+ .series .concluir{width:38px;height:42px}
+ .series .kg,.series .rp,.series .mt3-rir{height:42px;padding:6px 5px;font-size:14px}
+}
 </style>
 </head>
 <body>
@@ -880,7 +905,7 @@ function renderEx(e,di,gi,ei){
    <section class="exec-midia exec-video" hidden><div class="exec-midia-title">▶ Vídeo de execução</div><div class="videohost"></div></section>
   </div>
   <div class="series-title"><b>Minhas séries</b><span>Toque em S1 para concluir</span></div>
-  <div class="series-head"><span>Série</span><span>Carga (kg)</span><span>Reps</span></div>
+  <div class="series-head"><span>Série</span><span>Carga (kg)</span><span>Reps</span><span title="Repetições em reserva">RIR</span></div>
   ${e.sets.map((s,i)=>`<div class="series" data-s="${i}"><button type="button" class="${s.ok?'done':'alt'} concluir" aria-pressed="${s.ok}" aria-label="${s.ok?'Desmarcar':'Concluir'} série ${i+1}">${s.ok?'✓ S'+(i+1):'S'+(i+1)}</button><input class="kg" type="number" step="0.5" placeholder="kg" aria-label="Carga da série ${i+1} em kg" value="${esc(s.kg)}"><input class="rp" type="number" placeholder="reps" aria-label="Repetições da série ${i+1}" value="${esc(s.reps)}"></div>`).join('')}
   <div class="timerbox" data-timer="${id}" data-desc="${tempoDescanso.series}" data-troca="${tempoDescanso.troca}">
    <div class="timearea"><div class="small modo-descanso-label">Entre séries</div><div class="clock">${T.id===id?fmt(T.rest):fmt(tempoDescanso.series)}</div></div>
