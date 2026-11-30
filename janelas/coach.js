@@ -229,9 +229,9 @@
      <label>Foco muscular<select id="mt3Focus">${opts.map(o=>`<option value="${esc(o)}" ${currentPhase?.focus===o?'selected':''}>${esc(o)}</option>`).join('')}</select></label>
      <label>Duração<select id="mt3Weeks">${[4,6,8].map(n=>`<option value="${n}" ${currentPhase?.weeks===n?'selected':''}>${n} semanas</option>`).join('')}</select></label>
     </div>
-    <label>Meta semanal de séries (opcional)<input type="number" id="mt3Target" min="1" max="40" step="1" placeholder="Defina conforme sua recuperação" value="${currentPhase?.target||''}"></label>
+    <label>Meta semanal de séries (opcional)<input type="number" id="mt3Target" min="1" max="40" step="1" placeholder="Defina conforme sua recuperação" value="${esc(currentPhase?.target||'')}"></label>
     <div class="mt3-actions"><button type="button" id="mt3StartPhase">${currentPhase?'Reiniciar fase':'Iniciar fase'}</button><button type="button" id="mt3EndPhase" ${!currentPhase?'disabled':''}>Encerrar fase</button></div>
-    <div class="mt3-note">${currentPhase?`Foco: <b>${esc(currentPhase.focus)}</b> · Dia ${phaseDays+1} de ${currentPhase.weeks*7}. Séries estimadas para o foco nos últimos 7 dias: ${focusDone}${currentPhase.target?' / '+currentPhase.target:''}. Observe também sua recuperação.`:'Sem fase ativa. Você pode continuar suas fichas normalmente.'}</div>
+    <div class="mt3-note">${currentPhase?`Foco: <b>${esc(currentPhase.focus)}</b> · Dia ${phaseDays+1} de ${currentPhase.weeks*7}. Séries estimadas para o foco nos últimos 7 dias: ${focusDone}${currentPhase.target?' / '+esc(currentPhase.target):''}. Observe também sua recuperação.`:'Sem fase ativa. Você pode continuar suas fichas normalmente.'}</div>
     <h3>Recuperação de hoje</h3>
     <div class="mt3-grid">
       <label>Energia<select id="mt3Energy">${[1,2,3,4,5].map(n=>`<option value="${n}" ${Number(recovery.energia||3)===n?'selected':''}>${n}/5</option>`).join('')}</select></label>
