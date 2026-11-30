@@ -1,7 +1,7 @@
 {
-  "name": "Meu Treino 2.3 — Abas Personalizadas",
-  "short_name": "Meu Treino 2.3",
-  "description": "Treinos de hipertrofia, séries, cargas, imagens anatômicas e sincronização Google Drive.",
+  "name": "Meu Treino — Janelas e Evolução",
+  "short_name": "Meu Treino",
+  "description": "Aplicativo de hipertrofia com fichas, imagens, vídeos, histórico de sessões, progressão e sincronização.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
