@@ -67,7 +67,13 @@
    if(found<0)history.push(entry);else history[found]=entry;
    changed=true;
   }
-  if(changed){try{save(H,history)}catch(err){status('Histórico não salvo: espaço insuficiente. Exporte um backup.',true)}}
+  if(changed){
+   try{
+    save(H,history);
+    const panel=$('#mt3Painel');
+    if(panel?.open&&Date.now()-refreshAt>800){refreshAt=Date.now();drawPanel()}
+   }catch(err){status('Histórico não salvo: espaço insuficiente. Exporte um backup.',true)}
+  }
  }
  function allSets(days=9999){
   const min=new Date();min.setDate(min.getDate()-days+1);
@@ -562,12 +568,14 @@ let galleryUrls=[];
  ensureIds();
  const oldSave=salvar;
  salvar=function(...args){
+  ensureIds();
   const value=oldSave.apply(this,args);
   try{captureCompleted()}catch(err){console.warn('Falha no histórico',err)}
   return value;
  };
  const oldRender=render;
  render=function(...args){
+  ensureIds();
   const value=oldRender.apply(this,args);
   try{decorate()}catch(err){console.error('Painel indisponível',err)}
   return value;
