@@ -378,7 +378,19 @@ function updateAdvancedRest(){
   const panel=document.createElement('details');panel.className='mt3-wrap';panel.id='mt3Painel';
   panel.innerHTML='<summary>📈 Evolução e treino inteligente</summary><div id="mt3Body"><p>Abra este painel para ver seus dados e recomendações.</p></div>';
   app.parentNode.insertBefore(panel,app);
-  panel.addEventListener('toggle',()=>{if(panel.open)drawPanel()});
+  panel.addEventListener('toggle',()=>{
+   if(!panel.open)return;
+   try{drawPanel()}catch(err){
+    const host=$('#mt3Body');if(!host)return;
+    host.replaceChildren();
+    const warning=document.createElement('p');
+    warning.textContent='⚠️ O painel não conseguiu ler os registros: '+err.message+' Os dados existentes não serão substituídos.';
+    const action=document.createElement('button');action.type='button';
+    action.textContent='Abrir Ajustes para exportar backup';
+    action.onclick=()=>$('#abrirAjustes')?.click();
+    host.append(warning,action);
+   }
+  });
  }
 function weeklyMuscleActivation(days=7){
  const cutoff=new Date();cutoff.setDate(cutoff.getDate()-days+1);
@@ -973,7 +985,8 @@ async function auditMediaLinks(){
   try{decorate()}catch(err){console.error('Painel indisponível',err)}
   return value;
  };
- try{captureCompleted();decorate()}catch(err){console.warn('Painel de treino não iniciado',err)}
+ try{captureCompleted()}catch(err){console.warn('Histórico protegido contra sobrescrita',err)}
+ try{decorate()}catch(err){console.warn('Painel de treino não iniciado',err)}
  const advance=$('#avancarTreino');
  if(advance){
   const oldAdvance=advance.onclick;
