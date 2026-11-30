@@ -707,7 +707,7 @@ let galleryUrls=[];
   const before=JSON.stringify(g.ex),ids=[];
   try{
    if(typeof bancoFotos!=='function'||typeof lerTodasAsMidias!=='function'||typeof midiaPosicional!=='function')throw new Error('Armazenamento de mídias indisponível');
-   if(typeof midiaSomenteLocal!=='undefined'&&midiaSomenteLocal)throw new Error('Este modo de armazenamento não suporta mover exercícios com segurança.');
+   if((typeof midiaSomenteLocal!=='undefined'&&midiaSomenteLocal)||(typeof chavesMidiaLocal==='function'&&chavesMidiaLocal().length))throw new Error('Há mídias no modo de compatibilidade; exporte e restaure um backup completo via HTTPS antes de mover exercícios.');
    const db=await bancoFotos(),all=await lerTodasAsMidias();
    const moving=all.filter(item=>{
     const m=midiaPosicional(item.id,getCurrent().length);
@@ -757,7 +757,7 @@ let galleryUrls=[];
  }
  async function createVersion(label='Registros'){
   const db=await openVersionsDb();
-  const keys=[H,R,P,M],data={};
+  const keys=[H,R,P,M,ACTIVE],data={};
   for(const k of keys)data[k]=localStorage.getItem(k);
   const id=stamp();
   await new Promise((resolve,reject)=>{
