@@ -184,6 +184,64 @@
   if(upper)return 'Objetivo: progredir gradualmente até '+upper+' repetições com boa forma antes de subir a carga.';
   return 'Registre carga, repetições e RIR; aumente a exigência gradualmente, conforme sua recuperação.';
  }
+function consultProgress(f,e,option=0){
+ const matches=[];
+ for(const h of getHistory()){
+  if(h.fichaUid!==f.uid)continue;
+  const ex=(h.exercises||[]).find(x=>x.baseId===e.mt3id&&x.opcao===option&&(x.sets||[]).length);
+  if(ex)matches.push({date:h.date,startedAt:h.startedAt||h.updatedAt||h.date,finished:!!h.finishedAt,...ex});
+ }
+ matches.sort((a,b)=>String(b.startedAt).localeCompare(String(a.startedAt)));
+ const last=matches[0],before=matches[1];
+ if(!last)return {summary:'Nenhuma série concluída no histórico desta opção.',detail:'Registre séries para gerar uma recomendação.',ready:false};
+ const reps=String(e.reps||'').match(/(\d+)\s*[-–]\s*(\d+)/);
+ const upper=reps?Number(reps[2]):null;
+ const items=last.sets.filter(s=>s.kg>0&&s.reps>0),all=last.sets||[];
+ const equal=items.length>0&&items.every(s=>Number(s.kg)===Number(items[0].kg));
+ const complete=upper!==null&&all.length>=Number(e.series||1)&&items.length===all.length&&items.every(s=>s.reps>=upper);
+ const rirKnown=all.every(s=>s.rir!==null&&s.rir!==undefined);
+ const rirOk=all.every(s=>Number(s.rir)>=1);
+ const best=items.reduce((a,b)=>!a||b.kg>a.kg?b:a,null);
+ let detail;
+ if(complete&&equal&&rirKnown&&rirOk)detail='Topo da faixa atingido com RIR ≥ 1 em todas as séries. Se a execução foi boa e você recuperou bem, considere a menor subida de carga disponível.';
+ else if(complete&&!rirKnown)detail='Repetições atingidas. Registre o RIR antes de decidir aumentar a carga.';
+ else if(complete&&!rirOk)detail='Repetições atingidas perto da falha. Considere consolidar a carga no próximo treino.';
+ else if(upper)detail='Mantenha a técnica e procure aproximar as séries de '+upper+' repetições antes de aumentar a carga.';
+ else detail='Compare carga, repetições e esforço ao longo das próximas sessões.';
+ const delta=before&&best?(()=>(best.kg-(before.sets||[]).reduce((mx,s)=>Math.max(mx,Number(s.kg)||0),0)))():null;
+ const comparison=delta===null?'':delta>0?` · +${money(delta)} kg frente à sessão anterior`:delta<0?` · ${money(delta)} kg frente à sessão anterior`:' · carga máxima igual à anterior';
+ return {summary:`${last.date} · ${all.length} séries · melhor carga ${best?money(best.kg)+' kg':'sem carga registrada'}${comparison}`,detail,ready:complete&&equal&&rirKnown&&rirOk};
+}
+function fillAdvancedProgress(){
+ const select=$('#mt3ProgressSelect'),host=$('#mt3ProgressInfo');if(!select||!host)return;
+ select.replaceChildren();
+ for(let di=0;di<getCurrent().length;di++){
+  const f=getCurrent()[di];
+  for(let gi=0;gi<(f.grupos||[]).length;gi++)for(let ei=0;ei<(f.grupos[gi].ex||[]).length;ei++){
+   const e=f.grupos[gi].ex[ei];
+   const opts=typeof opcoesExercicio==='function'?opcoesExercicio(e):[{nome:e.nome}];
+   for(let ai=0;ai<opts.length;ai++){
+    if(ai>0&&!getHistory().some(h=>h.fichaUid===f.uid&&(h.exercises||[]).some(x=>x.baseId===e.mt3id&&x.opcao===ai)))continue;
+    const option=document.createElement('option');
+    option.value=[di,gi,ei,ai].join('|');
+    option.textContent=(typeof rotuloTreino==='function'?rotuloTreino(di):'Ficha '+(di+1))+' · '+opts[ai].nome;
+    select.appendChild(option);
+   }
+  }
+ }
+ if(!select.options.length){host.textContent='Cadastre exercícios para consultar a progressão.';return}
+ select.onchange=()=>{
+  const [di,gi,ei,ai]=select.value.split('|').map(Number);
+  const f=getCurrent()[di],e=f?.grupos?.[gi]?.ex?.[ei];
+  if(!e){host.textContent='Exercício não encontrado.';return}
+  const result=consultProgress(f,e,ai);
+  host.replaceChildren();
+  const first=document.createElement('strong');first.textContent=result.summary;
+  const info=document.createElement('p');info.textContent=result.detail;
+  host.append(first,info);
+ };
+ select.onchange();
+}
  function injectStyle(){
   if($('#mt3Styles'))return;
   const st=document.createElement('style');st.id='mt3Styles';
@@ -278,6 +336,9 @@
     <h3>Melhores cargas registradas</h3>
     <div class="mt3-note">${leaderboard}</div>
     <small>Registros históricos de carga. Compare exercícios de mesmo tipo e equipamento.</small>
+    <h3>Progressão de cargas</h3>
+    <label>Escolher exercício<select id="mt3ProgressSelect"></select></label>
+    <div id="mt3ProgressInfo" class="mt3-note" aria-live="polite"></div>
     <h3>Séries por grupo · últimos 7 dias</h3>
     ${rows.length?rows.map(([name,n])=>`<div class="mt3-bar"><div class="mt3-row"><b>${esc(name)}</b><span>${n} séries</span></div><div><i style="width:${Math.round(100*n/max)}%"></i></div></div>`).join(''):'<p>Ainda não há séries concluídas no histórico. Registre um treino para começar.</p>'}
     <small>As séries são atribuídas ao grupo cadastrado no exercício. É um indicador de volume, não uma medida exata de estímulo por músculo.</small>
@@ -333,6 +394,7 @@
     <div id="mt3StorageResult" class="mt3-note">A verificação é somente leitura: nenhuma foto ou vídeo será excluído.</div>
     <p>Faça regularmente o backup completo em <b>Ajustes → Exportar backup</b>. As versões internas deste painel guardam registros e metas, não cópias de vídeos ou imagens.</p>
   `;
+  fillAdvancedProgress();
   const chartSelect=$('#mt3ChartSelect');
   for(const name of [...new Set(allSets(3650).map(s=>s.nome))].sort((a,b)=>a.localeCompare(b,'pt-BR'))){
    const opt=document.createElement('option');opt.value=name;opt.textContent=name;chartSelect?.appendChild(opt);
