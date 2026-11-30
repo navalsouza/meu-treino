@@ -1786,7 +1786,7 @@ let backupEmCurso=false;
 function statusBackup(m,erro=false){$backupStatus.textContent=m;$backupStatus.style.color=erro?'#fca5a5':'#86efac'}
 function bloquearBackup(sim){backupEmCurso=sim;$backupExportar.disabled=sim;$backupImportar.disabled=sim}
 function chavesDoTreino(){
- const chaves=[KEY,LIBKEY,PLANO_KEY,CICLO_KEY,'mt3_sessoes_v1','mt3_recuperacao_v1','mt3_fase_v1','mt3_medidas_v1'];
+ const chaves=[KEY,LIBKEY,PLANO_KEY,CICLO_KEY,'mt3_sessoes_v1','mt3_sessoes_ativas_v1','mt3_recuperacao_v1','mt3_fase_v1','mt3_medidas_v1'];
  for(let i=0;i<localStorage.length;i++){
   const k=localStorage.key(i);
   if(k && (k.startsWith('backup_treino_antes_plano_')||k.startsWith('backup_biblioteca_antes_plano_')))chaves.push(k);
@@ -1860,7 +1860,7 @@ function conferirObjetoBackup(obj){
  const dias=JSON.parse(raw);
  if(!Array.isArray(dias)||!dias.every(d=>d&&typeof d.dia==='string'&&Array.isArray(d.grupos)))throw new Error('A estrutura dos treinos no backup é inválida');
  if(obj.armazenamento[LIBKEY]!==undefined){const b=JSON.parse(obj.armazenamento[LIBKEY]);if(!b||typeof b!=='object'||Array.isArray(b))throw new Error('Biblioteca muscular inválida')}
- for(const [k,v] of Object.entries(obj.armazenamento))if(typeof v!=='string'||![KEY,LIBKEY,PLANO_KEY,CICLO_KEY,'mt3_sessoes_v1','mt3_recuperacao_v1','mt3_fase_v1','mt3_medidas_v1'].includes(k)&&!k.startsWith('backup_treino_antes_plano_')&&!k.startsWith('backup_biblioteca_antes_plano_'))throw new Error('Chave inesperada ou inválida no backup');
+ for(const [k,v] of Object.entries(obj.armazenamento))if(typeof v!=='string'||![KEY,LIBKEY,PLANO_KEY,CICLO_KEY,'mt3_sessoes_v1','mt3_sessoes_ativas_v1','mt3_recuperacao_v1','mt3_fase_v1','mt3_medidas_v1'].includes(k)&&!k.startsWith('backup_treino_antes_plano_')&&!k.startsWith('backup_biblioteca_antes_plano_'))throw new Error('Chave inesperada ou inválida no backup');
  const ids=new Set();for(const m of obj.midias){if(!m||typeof m.id!=='string'||ids.has(m.id)||typeof m.conteudo!=='string'||!m.conteudo.startsWith('data:'))throw new Error('Mídia duplicada ou inválida');ids.add(m.id)}
  return dias;
 }
