@@ -274,6 +274,16 @@ function fillAdvancedProgress(){
   .mt3-move button{font-size:11px;padding:5px 11px;background:#263a56}
   .mt3-move button:disabled{opacity:.3}
   .mt3-chart{width:100%;height:175px;display:block;background:#0c192c;border:1px solid #304660;border-radius:11px;margin:8px 0}
+  .mt3-muscle-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+  .mt3-muscle-side{background:#0a1728;border:1px solid #2e4562;border-radius:12px;padding:10px}
+  .mt3-muscle-side h4{font-size:12px;color:#e2e8f0;margin:0 0 10px}
+  .mt3-heat-line{margin:9px 0}
+  .mt3-heat-caption{font-size:10px;color:#e0e9f6;display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
+  .mt3-heat-caption small{font-size:9px;color:#91a9c7}
+  .mt3-heat-track{height:7px;background:#22334b;border-radius:10px;overflow:hidden;margin-top:4px}
+  .mt3-heat-track i{height:100%;display:block;border-radius:10px}
+  .mt3-heat-level-0{background:transparent}.mt3-heat-level-1{background:#547ca8}.mt3-heat-level-2{background:#529cda}.mt3-heat-level-3{background:#497ce3}.mt3-heat-level-4{background:#f28c55}
+  @media(max-width:390px){.mt3-muscle-grid{grid-template-columns:1fr}}
   .mt3-gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
   .mt3-gallery figure{margin:0;padding:6px;background:#0a1728;border:1px solid #2e4562;border-radius:10px}
   .mt3-gallery img{width:100%;max-height:180px;object-fit:contain;display:block}
@@ -292,6 +302,58 @@ function fillAdvancedProgress(){
   app.parentNode.insertBefore(panel,app);
   panel.addEventListener('toggle',()=>{if(panel.open)drawPanel()});
  }
+function weeklyMuscleActivation(days=7){
+ const cutoff=new Date();cutoff.setDate(cutoff.getDate()-days+1);
+ const min=cutoff.getFullYear()+'-'+String(cutoff.getMonth()+1).padStart(2,'0')+'-'+String(cutoff.getDate()).padStart(2,'0');
+ const result={};
+ const add=(key,kind,sets)=>{
+  if(!key)return;
+  const slot=result[key]||(result[key]={key,principal:0,auxiliar:0,total:0});
+  slot[kind]+=sets;slot.total+=kind==='auxiliar'?sets*.35:sets;
+ };
+ for(const h of getHistory()){
+  if(h.date<min)continue;
+  for(const e of h.exercises||[]){
+   const count=(e.sets||[]).filter(s=>s.ok).length;
+   if(!count)continue;
+   const m=typeof musculosDoExercicio==='function'?musculosDoExercicio(e.nome,e.grupo):{principais:[norm(e.grupo).replace(/\s+/g,'_')],indiretos:[]};
+   for(const key of m.principais||[])add(key,'principal',count);
+   for(const key of m.indiretos||[])add(key,'auxiliar',count);
+   const name=norm(e.nome);
+   if((m.principais||[]).includes('peito')){
+    const key=/inclinado|superior/.test(name)?'peito_superior':/declinado|inferior/.test(name)?'peito_inferior':'peito_medio';
+    add(key,'principal',count);
+   }
+  }
+ }
+ return result;
+}
+function renderMuscleHeatmap(){
+ const host=$('#mt3MuscleDetail');if(!host)return;
+ host.replaceChildren();
+ const values=weeklyMuscleActivation(7);
+ const labels={peito:'Peitoral total',peito_superior:'Peitoral superior (ênfase)',peito_medio:'Peitoral médio (ênfase)',peito_inferior:'Peitoral inferior (ênfase)',deltoide_anterior:'Deltoide anterior',deltoide_lateral:'Deltoide lateral',deltoide_posterior:'Deltoide posterior',biceps:'Bíceps',triceps:'Tríceps',braquiorradial:'Braquiorradial',reto_abdominal:'Reto abdominal',obliquos:'Oblíquos',quadriceps:'Quadríceps',adutores:'Adutores',dorsais:'Grande dorsal',romboides:'Romboides',trapezio:'Trapézio',eretores:'Eretores da coluna',gluteos:'Glúteos',posterior:'Posteriores da coxa',panturrilhas:'Panturrilhas',tibial:'Tibial'};
+ const anterior=['peito','peito_superior','peito_medio','peito_inferior','deltoide_anterior','deltoide_lateral','biceps','triceps','braquiorradial','reto_abdominal','obliquos','quadriceps','adutores'];
+ const posterior=['dorsais','romboides','trapezio','deltoide_posterior','eretores','gluteos','posterior','panturrilhas','tibial'];
+ const max=Math.max(1,...Object.values(values).map(m=>m.total));
+ for(const [title,keys] of [['Frente / regiões anteriores',anterior],['Costas / regiões posteriores',posterior]]){
+  const part=document.createElement('section');part.className='mt3-muscle-side';
+  const heading=document.createElement('h4');heading.textContent=title;part.appendChild(heading);
+  for(const key of keys){
+   const v=values[key]||{principal:0,auxiliar:0,total:0};
+   const block=document.createElement('div');block.className='mt3-heat-line';
+   const cap=document.createElement('div');cap.className='mt3-heat-caption';
+   const name=document.createElement('span');name.textContent=labels[key]||key.replace(/_/g,' ');
+   const nums=document.createElement('small');nums.textContent=v.principal+' principais'+(v.auxiliar?' · '+v.auxiliar+' auxiliares':'');
+   cap.append(name,nums);
+   const track=document.createElement('div');track.className='mt3-heat-track';
+   const fill=document.createElement('i');fill.style.width=(v.total?Math.max(3,Math.round(100*v.total/max)):0)+'%';
+   const strength=Math.max(0,Math.min(4,Math.ceil(v.total/max*4)));fill.className='mt3-heat-level-'+strength;
+   track.appendChild(fill);block.append(cap,track);part.appendChild(block);
+  }
+  host.appendChild(part);
+ }
+}
  function contaFoco(sets,foco){
   const f=norm(foco),group=norm(sets.grupo),name=norm(sets.nome);
   if(f.includes('peitoral superior'))return group.includes('peito')&&name.includes('inclinado');
@@ -342,11 +404,9 @@ function fillAdvancedProgress(){
     <h3>Séries por grupo · últimos 7 dias</h3>
     ${rows.length?rows.map(([name,n])=>`<div class="mt3-bar"><div class="mt3-row"><b>${esc(name)}</b><span>${n} séries</span></div><div><i style="width:${Math.round(100*n/max)}%"></i></div></div>`).join(''):'<p>Ainda não há séries concluídas no histórico. Registre um treino para começar.</p>'}
     <small>As séries são atribuídas ao grupo cadastrado no exercício. É um indicador de volume, não uma medida exata de estímulo por músculo.</small>
-    <h3>Mapa muscular semanal · por regiões</h3>
-    <div class="mt3-grid">${['Peito','Costas','Ombros','Bíceps','Tríceps','Quadríceps','Posterior','Glúteos','Panturrilhas','Abdômen'].map(label=>{
-       const n=Object.entries(byGroup).reduce((a,[key,v])=>a+(norm(key).includes(norm(label).slice(0,5))?v:0),0);
-       return `<div class="mt3-metric"><span>${label}</span><strong>${n}</strong><span>séries registradas</span></div>`
-    }).join('')}</div>
+    <h3>Mapa muscular semanal · ênfase e participação</h3>
+    <p>Regiões anteriores e posteriores, separando séries principais das auxiliares. Intensidade relativa calculada a partir das séries realizadas.</p>
+    <div id="mt3MuscleDetail" class="mt3-muscle-grid"></div>
     <small>O resumo combina séries concluídas com imagens anatômicas já cadastradas por você.</small>
     <div id="mt3Gallery" class="mt3-gallery"><small>Carregando imagens anatômicas da semana...</small></div>
     <h3>Calendário · últimos 35 dias</h3>
@@ -400,7 +460,7 @@ function fillAdvancedProgress(){
    const opt=document.createElement('option');opt.value=name;opt.textContent=name;chartSelect?.appendChild(opt);
   }
   chartSelect?.addEventListener('change',drawCharts);
-  drawCharts();renderAnatomicalGallery();
+  drawCharts();renderMuscleHeatmap();renderAnatomicalGallery();
   $('#mt3CSV')?.addEventListener('click',downloadCSV);
   $('#mt3Snapshot')?.addEventListener('click',async()=>{try{await createVersion('Versão manual');status('✓ Versão de registros guardada, sem mídias.')}catch(e){status(e.message,true)}});
   $('#mt3Validate')?.addEventListener('click',()=>$('#mt3BackupInput')?.click());
