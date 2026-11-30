@@ -1,4 +1,4 @@
-const CACHE='meu-treino-pwa-janelas-v12-historico-seguro-20261130';
+const CACHE='meu-treino-pwa-janelas-v13-historico-integridade-20261130';
 const ASSETS=['./','./index.html','./drive-sync.js','./coach.js','./manifest.webmanifest','../icons/icon-192.png','../icons/icon-512.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('meu-treino-pwa-janelas-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
