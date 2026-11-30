@@ -362,6 +362,23 @@ function renderMuscleHeatmap(){
   const simpl=f.slice(0,5);
   return group.includes(simpl)||name.includes(simpl);
  }
+function recoveryAdvice(r={},groups=[]){
+ if(!r.energia&&!r.sono&&!r.dor&&!r.corrida)return 'Registre energia, sono, dor muscular e eventual corrida. Esses dados servem como contexto, não como diagnóstico.';
+ const energy=Number(r.energia)||3,sleep=Number(r.sono)||3,soreness=Number(r.dor)||1;
+ const run=r.corrida||'nao';
+ const legs=groups.some(g=>/quadriceps|posterior|perna|gluteo|panturrilha|adutor|abdutor/.test(norm(g)));
+ const reasons=[];
+ if(energy<=2)reasons.push('energia baixa');
+ if(sleep<=2)reasons.push('sono ruim');
+ if(soreness>=4)reasons.push('dor muscular elevada');
+ if(run==='forte')reasons.push('corrida exigente nas últimas 24 horas');
+ if(run==='moderada'&&legs)reasons.push('corrida recente antes do treino de pernas');
+ if(reasons.length){
+  return 'Recuperação merece atenção ('+reasons.join(', ')+'). Considere menos séries exigentes, técnica mais conservadora e/ou descansos maiores; observe a evolução.';
+ }
+ if(run==='leve')return 'Corrida leve registrada. Verifique como as pernas respondem antes de aumentar carga ou volume.';
+ return 'Sem sinais relevantes de recuperação limitada nos registros informados. Continue observando desempenho, esforço e técnica.';
+}
  function drawPanel(){
   const host=$('#mt3Body');if(!host)return;
   const weekly=allSets(7),monthly=allSets(28),records=getHistory().filter(h=>(h.exercises||[]).some(x=>x.sets.length));
@@ -380,6 +397,8 @@ function renderMuscleHeatmap(){
   const currentPhase=read(P,null);
   const focusDone=currentPhase?weekly.filter(x=>contaFoco(x,currentPhase.focus)).length:0;
   const recovery=read(R,{})[hoje()]||{};
+  const currentGroupNames=(getCurrent()[typeof vistaTreino==='number'?vistaTreino:0]?.grupos||[]).map(g=>g.nome);
+  const readiness=recoveryAdvice(recovery,currentGroupNames);
   const measures=read(M,[]);const lastMeasure=measures[measures.length-1];
   const todaySessions=records.filter(h=>h.date===hoje()).length;
   const x=records.slice().sort((a,b)=>String(b.updatedAt||b.date).localeCompare(String(a.updatedAt||a.date))).slice(0,12);
@@ -438,8 +457,12 @@ function renderMuscleHeatmap(){
       <label>Qualidade do sono<select id="mt3Sleep">${[1,2,3,4,5].map(n=>`<option value="${n}" ${Number(recovery.sono||3)===n?'selected':''}>${n}/5</option>`).join('')}</select></label>
       <label>Dor muscular<select id="mt3Soreness">${[1,2,3,4,5].map(n=>`<option value="${n}" ${Number(recovery.dor||1)===n?'selected':''}>${n}/5</option>`).join('')}</select></label>
     </div>
+    <div class="mt3-grid">
+     <label>Corrida nas últimas 24h<select id="mt3Run"><option value="nao" ${!recovery.corrida||recovery.corrida==='nao'?'selected':''}>Não corri</option><option value="leve" ${recovery.corrida==='leve'?'selected':''}>Leve</option><option value="moderada" ${recovery.corrida==='moderada'?'selected':''}>Moderada</option><option value="forte" ${recovery.corrida==='forte'?'selected':''}>Forte / intervalada</option></select></label>
+     <label>Distância da corrida (km)<input type="number" id="mt3RunKm" min="0" max="100" step="0.1" value="${esc(recovery.km||'')}"></label>
+    </div>
     <div class="mt3-actions"><button type="button" id="mt3SaveRecovery">Salvar recuperação</button></div>
-    <div class="mt3-note">${recovery.energia<=2||recovery.dor>=4?'A recuperação parece limitada. Considere ajustar volume ou carga e priorizar descanso.':'Use estes indicadores como contexto, não como diagnóstico.'}</div>
+    <div class="mt3-note">${esc(readiness)}</div>
     <h3>Medidas corporais</h3>
     <div class="mt3-grid">
       <label>Peso (kg)<input id="mt3Weight" type="number" min="0" step="0.1" value="${esc(lastMeasure?.peso||'')}"></label>
@@ -479,7 +502,7 @@ function renderMuscleHeatmap(){
   $('#mt3EndPhase')?.addEventListener('click',()=>{if(confirm('Encerrar esta fase de especialização?')){localStorage.removeItem(P);salvar();drawPanel()}});
   $('#mt3SaveRecovery')?.addEventListener('click',()=>{
    const a=read(R,{});
-   a[hoje()]={energia:Number($('#mt3Energy').value),sono:Number($('#mt3Sleep').value),dor:Number($('#mt3Soreness').value)};
+   a[hoje()]={energia:Number($('#mt3Energy').value),sono:Number($('#mt3Sleep').value),dor:Number($('#mt3Soreness').value),corrida:$('#mt3Run').value,km:Math.max(0,Math.min(100,num($('#mt3RunKm').value)))};
    save(R,a);salvar();drawPanel();
   });
   $('#mt3SaveMeasure')?.addEventListener('click',()=>{
