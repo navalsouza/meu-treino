@@ -506,9 +506,11 @@ function recoveryAdvice(r={},groups=[]){
     <small>Melhor carga registrada por dia (kg)</small><canvas id="mt3ChartLoad" class="mt3-chart" aria-label="Evolução da carga por sessão"></canvas>
     <small>Total de repetições registradas por dia</small><canvas id="mt3ChartReps" class="mt3-chart" aria-label="Evolução das repetições por sessão"></canvas>
     <h3>Últimas sessões</h3>
+    <div class="mt3-actions"><button type="button" id="mt3CloseSession">✓ Encerrar sessão da ficha exibida</button></div>
     <div class="mt3-history">${x.length?x.map(h=>{
       const done=h.exercises.reduce((a,e)=>a+e.sets.length,0);
-      return `<div class="mt3-history-item">${esc(h.date)} · ${esc(h.fichaNome)} · <b>${done} séries</b> · ${h.exercises.length} exercícios</div>`
+      const time=h.startedAt?new Date(h.startedAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):'';
+      return `<div class="mt3-history-item">${esc(h.date)} ${esc(time)} · ${esc(h.fichaNome)} · <b>${done} séries</b> · ${h.exercises.length} exercícios · ${h.finishedAt?'Encerrada':'Em andamento'}</div>`
      }).join(''):'<p>Nenhuma sessão registrada ainda.</p>'}</div>
     <div class="mt3-actions"><button type="button" id="mt3CSV">↓ Exportar histórico CSV</button><button type="button" id="mt3HistoryJson">↓ Histórico JSON</button><button type="button" id="mt3HistoryCheck">✓ Conferir histórico</button><button type="button" id="mt3Snapshot">📦 Guardar versão dos registros</button><button type="button" id="mt3Validate">✓ Conferir backup JSON</button></div>
     <input type="file" id="mt3BackupInput" accept=".json,application/json" hidden>
@@ -555,6 +557,14 @@ function recoveryAdvice(r={},groups=[]){
   }
   chartSelect?.addEventListener('change',drawCharts);
   drawCharts();renderMuscleHeatmap();renderAnatomicalGallery();
+  $('#mt3CloseSession')?.addEventListener('click',()=>{
+   const uid=getCurrent()[typeof vistaTreino==='number'?vistaTreino:0]?.uid;
+   if(!uid)return;
+   if(!getActive()[uid]){status('Não há uma sessão desta ficha em andamento.');return}
+   if(!confirm('Encerrar esta sessão e arquivar as séries concluídas? As cargas e repetições permanecem preenchidas.'))return;
+   try{const qty=encerrarSessaoDaFicha(uid);render();drawPanel();status('✓ Sessão encerrada com '+qty+' série(s).')}
+   catch(err){status(err.message,true)}
+  });
   $('#mt3CSV')?.addEventListener('click',downloadCSV);
   $('#mt3HistoryJson')?.addEventListener('click',exportHistoryJson);
   $('#mt3HistoryCheck')?.addEventListener('click',()=>{
@@ -839,7 +849,7 @@ function exportHistoryJson(){
      try{
       await createVersion('Antes de restaurar registros');
       for(const k of KEYS){const val=item.data[k];if(val==null)localStorage.removeItem(k);else localStorage.setItem(k,val)}
-      drawPanel();
+      migrarHistorico();sinalizarMudancaDados();drawPanel();
      }catch(err){status('Falha ao restaurar registros: '+err.message,true)}
     };
     el.appendChild(btn);
