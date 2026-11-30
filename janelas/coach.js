@@ -95,8 +95,10 @@
   }
   const working=sets.map(s=>num(s.kg));const same=working.every(v=>v===working[0]);
   const ready=!!upper&&sets.length>=Math.max(1,Number(e.series)||1)&&sets.every(s=>toInt(s.reps)>=upper);
+  const hasRir=sets.every(s=>s.rir!==null);
   const effort=sets.every(s=>s.rir===null||s.rir>=1);
-  if(ready&&same&&effort)return 'Você alcançou o topo da faixa ('+upper+' rep.). Se manteve a técnica, considere a menor subida de carga disponível no próximo treino.';
+  if(ready&&same&&!hasRir)return 'Faixa concluída. Registre o RIR de todas as séries para avaliar com mais segurança uma possível subida de carga.';
+  if(ready&&same&&effort)return 'Você alcançou o topo da faixa ('+upper+' rep.). Se manteve a técnica e recuperou bem, considere a menor subida de carga disponível no próximo treino.';
   if(ready&&!effort)return 'Topo de repetições atingido, mas houve esforço máximo (RIR 0). Considere repetir a carga antes de aumentar.';
   if(lower&&sets.some(s=>toInt(s.reps)<lower))return 'Algumas séries ficaram abaixo de '+lower+' repetições. Priorize recuperação, execução e ajuste de carga.';
   if(upper)return 'Objetivo: progredir gradualmente até '+upper+' repetições com boa forma antes de subir a carga.';
@@ -151,6 +153,14 @@
   app.parentNode.insertBefore(panel,app);
   panel.addEventListener('toggle',()=>{if(panel.open)drawPanel()});
  }
+ function contaFoco(sets,foco){
+  const f=norm(foco),group=norm(sets.grupo),name=norm(sets.nome);
+  if(f.includes('peitoral superior'))return group.includes('peito')&&name.includes('inclinado');
+  if(f.includes('deltoide lateral'))return name.includes('elevacao lateral')||name.includes('deltoide lateral');
+  if(f.includes('braco'))return group.includes('biceps')||group.includes('triceps');
+  const simpl=f.slice(0,5);
+  return group.includes(simpl)||name.includes(simpl);
+ }
  function drawPanel(){
   const host=$('#mt3Body');if(!host)return;
   const weekly=allSets(7),monthly=allSets(28),records=getHistory().filter(h=>(h.exercises||[]).some(x=>x.sets.length));
@@ -166,6 +176,7 @@
   }
   const weekVol=weekly.reduce((a,s)=>a+s.kg*s.reps,0);
   const currentPhase=read(P,null);
+  const focusDone=currentPhase?weekly.filter(x=>contaFoco(x,currentPhase.focus)).length:0;
   const recovery=read(R,{})[hoje()]||{};
   const measures=read(M,[]);const lastMeasure=measures[measures.length-1];
   const todaySessions=records.filter(h=>h.date===hoje()).length;
@@ -212,8 +223,9 @@
      <label>Foco muscular<select id="mt3Focus">${opts.map(o=>`<option value="${esc(o)}" ${currentPhase?.focus===o?'selected':''}>${esc(o)}</option>`).join('')}</select></label>
      <label>Duração<select id="mt3Weeks">${[4,6,8].map(n=>`<option value="${n}" ${currentPhase?.weeks===n?'selected':''}>${n} semanas</option>`).join('')}</select></label>
     </div>
+    <label>Meta semanal de séries (opcional)<input type="number" id="mt3Target" min="1" max="40" step="1" placeholder="Defina conforme sua recuperação" value="${currentPhase?.target||''}"></label>
     <div class="mt3-actions"><button type="button" id="mt3StartPhase">${currentPhase?'Reiniciar fase':'Iniciar fase'}</button><button type="button" id="mt3EndPhase" ${!currentPhase?'disabled':''}>Encerrar fase</button></div>
-    <div class="mt3-note">${currentPhase?`Foco: <b>${esc(currentPhase.focus)}</b> · Dia ${phaseDays+1} de ${currentPhase.weeks*7}. Compare sua evolução e recuperação a cada semana.`:'Sem fase ativa. Você pode continuar suas fichas normalmente.'}</div>
+    <div class="mt3-note">${currentPhase?`Foco: <b>${esc(currentPhase.focus)}</b> · Dia ${phaseDays+1} de ${currentPhase.weeks*7}. Séries estimadas para o foco nos últimos 7 dias: ${focusDone}${currentPhase.target?' / '+currentPhase.target:''}. Observe também sua recuperação.`:'Sem fase ativa. Você pode continuar suas fichas normalmente.'}</div>
     <h3>Recuperação de hoje</h3>
     <div class="mt3-grid">
       <label>Energia<select id="mt3Energy">${[1,2,3,4,5].map(n=>`<option value="${n}" ${Number(recovery.energia||3)===n?'selected':''}>${n}/5</option>`).join('')}</select></label>
@@ -255,7 +267,7 @@
    e.target.value='';
   });
   $('#mt3StartPhase')?.addEventListener('click',()=>{
-   save(P,{focus:$('#mt3Focus').value,weeks:Number($('#mt3Weeks').value),start:hoje()});salvar();drawPanel();
+   save(P,{focus:$('#mt3Focus').value,weeks:Number($('#mt3Weeks').value),target:Math.max(0,Math.min(40,toInt($('#mt3Target').value))),start:hoje()});salvar();drawPanel();
   });
   $('#mt3EndPhase')?.addEventListener('click',()=>{if(confirm('Encerrar esta fase de especialização?')){localStorage.removeItem(P);salvar();drawPanel()}});
   $('#mt3SaveRecovery')?.addEventListener('click',()=>{
