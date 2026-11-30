@@ -293,6 +293,8 @@
     // Remapeamentos em lote do gerenciador de fichas usam transações diretas do IndexedDB.
     // Avise a sincronização para incluir as novas chaves das mídias.
     window.addEventListener('meu-treino-midias-alteradas',()=>markChanged(true));
+    // Arquivo de sessões pode ser atualizado após concluir uma série ou encerrar o treino.
+    window.addEventListener('meu-treino-dados-alterados',()=>markChanged());
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(err=>console.warn('Service worker não instalado:',err));
     }
