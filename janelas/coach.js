@@ -138,7 +138,6 @@
   .mt3-rir{display:block;width:100%;min-width:0;height:44px;margin:0;white-space:nowrap;
     background:#0d1728;border:1px solid #3e526c;border-radius:11px;color:#f1f5f9;
     font-size:15px;padding:6px 5px;box-sizing:border-box}
-  .mt3-progress{font-size:11px;color:#b9d9ff;line-height:1.5;border-left:3px solid #547eea;background:#15253b;padding:9px;margin:10px 0}
   .mt3-move{display:flex;gap:6px;padding:4px 12px 7px;background:#111d31}
   .mt3-move button{font-size:11px;padding:5px 11px;background:#263a56}
   .mt3-move button:disabled{opacity:.3}
@@ -412,12 +411,6 @@ let galleryUrls=[];
      });
      row.appendChild(select);
     });
-    const near=$('.desc-ajuda',el)||$('.timerbox',el);
-    if(near&&!$('.mt3-progress',el)){
-     const p=document.createElement('div');p.className='mt3-progress';
-     p.textContent=nextProgress(e,current,gi,ei);
-     near.insertAdjacentElement('afterend',p);
-    }
     const header=$('.ex-summary',el);
     if(header&&group.ex.length>1&&!$('.mt3-move',el)){
      const tools=document.createElement('div');tools.className='mt3-move';
