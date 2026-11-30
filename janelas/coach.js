@@ -134,8 +134,10 @@
   .mt3-date{text-align:center;padding:7px 0;font-size:10px;border:1px solid #2a405f;border-radius:6px;color:#6d83a5}
   .mt3-date.done{background:#215c91;border-color:#75b9fc;color:white}
   .mt3-readiness{font-size:12px;color:#bfdbfe;margin-top:7px}
-  .mt3-rir{display:flex;align-items:center;gap:6px;margin:3px 0 7px 2px}
-  .mt3-rir span{font-size:10px;color:#9fb4d2}.mt3-rir select{max-width:116px;font-size:11px;background:#111f35;border:1px solid #344a66;border-radius:6px;color:#e2e8f0;padding:5px}
+  /* O RIR ocupa a quarta coluna da mesma linha; em branco até ser preenchido. */
+  .mt3-rir{display:block;width:100%;min-width:0;height:44px;margin:0;white-space:nowrap;
+    background:#0d1728;border:1px solid #3e526c;border-radius:11px;color:#f1f5f9;
+    font-size:15px;padding:6px 5px;box-sizing:border-box}
   .mt3-progress{font-size:11px;color:#b9d9ff;line-height:1.5;border-left:3px solid #547eea;background:#15253b;padding:9px;margin:10px 0}
   .mt3-move{display:flex;gap:6px;padding:4px 12px 7px;background:#111d31}
   .mt3-move button{font-size:11px;padding:5px 11px;background:#263a56}
@@ -392,17 +394,23 @@ let galleryUrls=[];
     const rowList=$$('.series',el);
     rowList.forEach((row,i)=>{
      if($('.mt3-rir',row)||!e.sets?.[i])return;
-     const tag=document.createElement('label');tag.className='mt3-rir';
-     const title=document.createElement('span');title.textContent='RIR (repetições em reserva)';
-     const select=document.createElement('select');select.setAttribute('aria-label','RIR série '+(i+1));
-     const empty=document.createElement('option');empty.value='';empty.textContent='Não informado';select.appendChild(empty);
-     for(let n=0;n<=5;n++){const opt=document.createElement('option');opt.value=String(n);opt.textContent=n===5?'5+':String(n);select.appendChild(opt)}
+     const select=document.createElement('select');
+     select.className='mt3-rir';
+     select.setAttribute('aria-label','RIR da série '+(i+1)+' (repetições em reserva)');
+     select.title='Repetições que você ainda conseguiria fazer após a série';
+     const empty=document.createElement('option');
+     empty.value='';empty.textContent='';select.appendChild(empty);
+     for(let n=0;n<=5;n++){
+      const opt=document.createElement('option');opt.value=String(n);
+      opt.textContent=n===5?'5+':String(n);
+      select.appendChild(opt);
+     }
      select.value=e.sets[i].rir==null?'':String(Math.min(5,toInt(e.sets[i].rir)));
      select.addEventListener('change',()=>{
       e.sets[i].rir=select.value===''?null:Number(select.value);
       try{salvar()}catch(err){status('Não foi possível salvar RIR: '+err.message,true)}
      });
-     tag.append(title,select);row.insertAdjacentElement('afterend',tag);
+     row.appendChild(select);
     });
     const near=$('.desc-ajuda',el)||$('.timerbox',el);
     if(near&&!$('.mt3-progress',el)){
