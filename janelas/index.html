@@ -1927,6 +1927,7 @@ async function restaurarBackup(file){
    throw new Error('Não foi possível salvar os registros. O backup original continua disponível para tentar novamente. '+err.message);
   }
   dados=novosDias;vistaTreino=posicaoAtual();prepararSessoes();zerar();render();exibirHistorico();
+  window.dispatchEvent(new Event('meu-treino-restaurado'));
   statusBackup(`✓ Restauração concluída: ${novosDias.length} dias e ${midias.length} mídias. Seus dados anteriores em texto foram preservados no navegador como recuperação de emergência.`);
  }catch(err){statusBackup('Restauração não concluída: '+err.message,true)}
  finally{bloquearBackup(false);$backupArquivo.value=''}
