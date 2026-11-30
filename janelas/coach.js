@@ -14,8 +14,19 @@
  const num=v=>{const n=Number(String(v??'').replace(',','.'));return Number.isFinite(n)&&n>=0?n:0};
  const money=n=>Number(n||0).toLocaleString('pt-BR',{maximumFractionDigits:1});
  const norm=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
- const getHistory=()=>{const v=read(H,[]);return Array.isArray(v)?v:[]};
- const getActive=()=>{const v=read(ACTIVE,{});return v&&typeof v==='object'&&!Array.isArray(v)?v:{}};
+ // Nunca tratar JSON corrompido como histórico vazio: isso sobrescreveria registros.
+ const getHistory=()=>{
+  const raw=localStorage.getItem(H);if(raw===null)return [];
+  let parsed;try{parsed=JSON.parse(raw)}catch{throw new Error('Histórico corrompido: não será substituído. Use um backup ou versão anterior.')}
+  if(!Array.isArray(parsed))throw new Error('Formato de histórico inválido: cópia existente preservada.');
+  return parsed;
+ };
+ const getActive=()=>{
+  const raw=localStorage.getItem(ACTIVE);if(raw===null)return {};
+  let parsed;try{parsed=JSON.parse(raw)}catch{throw new Error('Marcador de sessão inválido. Nenhum registro foi substituído.')}
+  if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Formato dos marcadores de sessão inválido.');
+  return parsed;
+ };
  function novoIdSessao(){return 's_'+(crypto.randomUUID?.()||Date.now().toString(36)+'_'+Math.random().toString(36).slice(2))}
  function sinalizarMudancaDados(){
   try{
@@ -568,9 +579,11 @@ function recoveryAdvice(r={},groups=[]){
   $('#mt3CSV')?.addEventListener('click',downloadCSV);
   $('#mt3HistoryJson')?.addEventListener('click',exportHistoryJson);
   $('#mt3HistoryCheck')?.addEventListener('click',()=>{
-   const c=validateHistory();
-   status(c.ok?'✓ '+c.records+' sessões verificadas ('+c.completed+' encerradas, '+c.active+' em andamento). Chaves e vínculos consistentes.':
-    '⚠️ Histórico com inconsistências: '+c.dups.length+' chaves duplicadas, '+c.invalid.length+' registros incompletos e '+c.wrongActive.length+' sessões ativas inválidas. Exporte um backup antes de reparar.',!c.ok);
+   try{
+    const c=validateHistory();
+    status(c.ok?'✓ '+c.records+' sessões verificadas ('+c.completed+' encerradas, '+c.active+' em andamento). Chaves e vínculos consistentes.':
+     '⚠️ Histórico com inconsistências: '+c.dups.length+' chaves duplicadas, '+c.invalid.length+' registros incompletos e '+c.wrongActive.length+' sessões ativas inválidas. Exporte um backup antes de reparar.',!c.ok);
+   }catch(err){status('⚠️ '+err.message,true)}
   });
   $('#mt3Snapshot')?.addEventListener('click',async()=>{try{await createVersion('Versão manual');status('✓ Versão de registros guardada, sem mídias.')}catch(e){status(e.message,true)}});
   $('#mt3Validate')?.addEventListener('click',()=>$('#mt3BackupInput')?.click());
