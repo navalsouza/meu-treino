@@ -494,7 +494,7 @@ function recoveryAdvice(r={},groups=[]){
       const done=h.exercises.reduce((a,e)=>a+e.sets.length,0);
       return `<div class="mt3-history-item">${esc(h.date)} · ${esc(h.fichaNome)} · <b>${done} séries</b> · ${h.exercises.length} exercícios</div>`
      }).join(''):'<p>Nenhuma sessão registrada ainda.</p>'}</div>
-    <div class="mt3-actions"><button type="button" id="mt3CSV">↓ Exportar histórico CSV</button><button type="button" id="mt3Snapshot">📦 Guardar versão dos registros</button><button type="button" id="mt3Validate">✓ Conferir backup JSON</button></div>
+    <div class="mt3-actions"><button type="button" id="mt3CSV">↓ Exportar histórico CSV</button><button type="button" id="mt3HistoryJson">↓ Histórico JSON</button><button type="button" id="mt3HistoryCheck">✓ Conferir histórico</button><button type="button" id="mt3Snapshot">📦 Guardar versão dos registros</button><button type="button" id="mt3Validate">✓ Conferir backup JSON</button></div>
     <input type="file" id="mt3BackupInput" accept=".json,application/json" hidden>
     <div id="mt3Status" class="mt3-readiness" role="status"></div>
     <h3>Fase de especialização</h3>
@@ -540,6 +540,12 @@ function recoveryAdvice(r={},groups=[]){
   chartSelect?.addEventListener('change',drawCharts);
   drawCharts();renderMuscleHeatmap();renderAnatomicalGallery();
   $('#mt3CSV')?.addEventListener('click',downloadCSV);
+  $('#mt3HistoryJson')?.addEventListener('click',exportHistoryJson);
+  $('#mt3HistoryCheck')?.addEventListener('click',()=>{
+   const c=validateHistory();
+   status(c.ok?'✓ '+c.records+' sessões verificadas ('+c.completed+' encerradas, '+c.active+' em andamento). Chaves e vínculos consistentes.':
+    '⚠️ Histórico com inconsistências: '+c.dups.length+' chaves duplicadas, '+c.invalid.length+' registros incompletos e '+c.wrongActive.length+' sessões ativas inválidas. Exporte um backup antes de reparar.',!c.ok);
+  });
   $('#mt3Snapshot')?.addEventListener('click',async()=>{try{await createVersion('Versão manual');status('✓ Versão de registros guardada, sem mídias.')}catch(e){status(e.message,true)}});
   $('#mt3Validate')?.addEventListener('click',()=>$('#mt3BackupInput')?.click());
   $('#mt3BackupInput')?.addEventListener('change',async e=>{
@@ -650,6 +656,29 @@ async function renderAnatomicalGallery(){
  if(!rendered)host.textContent='As imagens anatômicas da semana ainda não estão cadastradas.';
 }
 let galleryUrls=[];
+function validateHistory(){
+ const records=getHistory(),active=getActive(),keys=new Set(),dups=[],invalid=[],wrongActive=[];
+ records.forEach((h,i)=>{
+  if(!h||typeof h.key!=='string'||!h.date||!h.fichaUid||!Array.isArray(h.exercises))invalid.push(i+1);
+  if(keys.has(h?.key))dups.push(h.key);else keys.add(h?.key);
+ });
+ for(const [uid,key] of Object.entries(active)){
+  const h=records.find(x=>x.key===key);
+  if(!h||h.fichaUid!==uid||h.finishedAt)wrongActive.push(uid);
+ }
+ const ok=!dups.length&&!invalid.length&&!wrongActive.length;
+ return {ok,records:records.length,completed:records.filter(h=>h.finishedAt).length,
+  active:Object.keys(active).length,dups,invalid,wrongActive};
+}
+function exportHistoryJson(){
+ const obj={formato:'meu-treino-historico',versao:1,exportadoEm:stamp(),
+  sessoes:getHistory(),sessoesAtivas:getActive(),recuperacao:read(R,{}),fase:read(P,null),medidas:read(M,[])};
+ const url=URL.createObjectURL(new Blob([JSON.stringify(obj)],{type:'application/json'}));
+ const a=document.createElement('a');a.href=url;a.download='historico-meu-treino-'+hoje()+'.json';
+ document.body.appendChild(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),120000);
+ status('✓ Histórico exportado em JSON. O backup completo em Ajustes continua necessário para guardar as mídias.');
+}
  function downloadCSV(){
   const lines=[['Data','Ficha','Grupo','Exercício','Série','Carga (kg)','Repetições','RIR']];
   for(const s of allSets(36500))lines.push([s.date,s.ficha,s.grupo,s.nome,s.numero,s.kg,s.reps,s.rir??'']);
@@ -921,6 +950,9 @@ async function auditMediaLinks(){
    return oldAdvance?.call(this,event);
   };
  }
+ window.addEventListener('meu-treino-restaurado',()=>{
+  try{migrarHistorico();ensureIds();drawPanel()}catch(err){console.warn('Migração após restauração não concluída',err)}
+ });
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&typeof T!=='undefined'&&T.rodando&&typeof tick==='function')tick()});
  // As versões internas guardam dados de acompanhamento; backup completo continua em Ajustes.
  const last=read('mt3_snapshot_ultimo',null);
