@@ -156,6 +156,9 @@ function garantirIdsExercicios(){
  const usados=new Set();let mudou=false;
  for(const ficha of dados)for(const grupo of ficha.grupos||[])for(const e of grupo.ex||[]){
   if(typeof e.mt3id!=='string'||!e.mt3id.trim()||usados.has(e.mt3id)){
+   // Se uma ficha foi duplicada antes desta atualização, o histórico ainda pode
+   // apontar para o ID antigo. Guardá-lo permite consultar os registros anteriores.
+   if(typeof e.mt3id==='string'&&e.mt3id.trim()&&!e.mt3legacyId)e.mt3legacyId=e.mt3id;
    e.mt3id=novoIdExercicio();mudou=true;
   }
   usados.add(e.mt3id);
