@@ -680,11 +680,13 @@ function renderEx(e,di,gi,ei){
   r.querySelector('.rp').oninput=x=>{s.reps=x.target.value;salvar()};
   r.querySelector('.mt3-rir').onchange=x=>{s.rir=x.target.value===''?null:Number(x.target.value);salvar()};
   botao.onclick=()=>{
-   const anterior=!!s.ok;
+   const anterior=!!s.ok,anteriorNoDisco=localStorage.getItem(KEY);
    s.ok=!anterior;
    try{salvar()}catch(err){
     s.ok=anterior;
-    alert('Não foi possível salvar a série. Nenhum registro foi alterado: '+err.message);
+    try{if(anteriorNoDisco!==null)localStorage.setItem(KEY,anteriorNoDisco)}
+    catch(e){console.error('Falha no rollback da série',e)}
+    alert('Não foi possível registrar esta série. O valor anterior foi recuperado quando possível: '+err.message);
     return;
    }
    // Apenas indicadores são atualizados: vídeos, imagens e rolagem ficam intactos.
@@ -1650,7 +1652,9 @@ async function restaurarBackup(file){
   const novosDias=conferirObjetoBackup(obj);
   const msg=`Este backup contém ${novosDias.length} fichas e ${midias.length} arquivos de mídia.\n\nA restauração SUBSTITUI as fichas, o histórico e as mídias deste navegador.\n\nVocê já exportou seu backup atual?`;
   if(!confirm(msg)){statusBackup('Restauração cancelada. Nenhum dado foi alterado.');return}
-  // Salva uma cópia de recuperação das informações textuais no navegador.
+  // Mantém referências aos blobs antigos até confirmar também os registros textuais.
+  // Caso a importação de dados falhe, tenta recuperar as mídias anteriores.
+  const midiasAntes=await lerTodasAsMidias();
   const snapshot={};for(const k of chavesDoTreino())snapshot[k]=localStorage.getItem(k);
   const marcador='backup_antes_restauracao_'+new Date().toISOString().replace(/[:.]/g,'-');
   // A transação de mídia é única: se falhar, o IndexedDB não aplica alteração parcial.
@@ -1661,11 +1665,16 @@ async function restaurarBackup(file){
    for(const k of chavesDoTreino())localStorage.removeItem(k);
    for(const [k,v] of Object.entries(obj.armazenamento))localStorage.setItem(k,v);
    // Backup textual de emergência após importação bem-sucedida.
-   localStorage.setItem(marcador,JSON.stringify({anterior:snapshot,geradoEm:new Date().toISOString()}));
+   try{localStorage.setItem(marcador,JSON.stringify({anterior:snapshot,geradoEm:new Date().toISOString()}))}
+   catch(err){console.warn('Espaço insuficiente para cópia local extra; use seu backup externo.',err)}
   }catch(err){
    // Mesmo se localStorage estiver cheio, tenta recuperar os dados textuais anteriores.
-   try{for(const k of chavesDoTreino())localStorage.removeItem(k);for(const [k,v] of Object.entries(snapshot))if(v!==null)localStorage.setItem(k,v)}catch(e){console.error('Falha ao restaurar dados locais',e)}
-   throw new Error('Não foi possível salvar os registros. O backup original continua disponível para tentar novamente. '+err.message);
+   try{for(const k of chavesDoTreino())localStorage.removeItem(k);for(const [k,v] of Object.entries(snapshot))if(v!==null)localStorage.setItem(k,v)}
+   catch(e){console.error('Falha ao restaurar dados locais',e)}
+   try{await gravarMidiasBackup(midiasAntes)}
+   catch(e){console.error('Falha ao repor imagens/vídeos anteriores',e);
+    throw new Error('Falha na recuperação das mídias após erro de gravação. Preserve seu backup original. '+e.message)}
+   throw new Error('Não foi possível salvar os registros. Dados e mídias anteriores foram restaurados. '+err.message);
   }
   dados=novosDias;vistaTreino=posicaoAtual();prepararSessoes();zerar();render();exibirHistorico();
   window.dispatchEvent(new Event('meu-treino-restaurado'));
