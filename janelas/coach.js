@@ -350,9 +350,16 @@ function updateAdvancedRest(){
   .mt3-rir{display:block;width:100%;min-width:0;height:44px;margin:0;white-space:nowrap;
     background:#0d1728;border:1px solid #3e526c;border-radius:11px;color:#f1f5f9;
     font-size:15px;padding:6px 5px;box-sizing:border-box}
-  .mt3-move{display:flex;gap:6px;padding:4px 12px 7px;background:#111d31}
-  .mt3-move button{font-size:11px;padding:5px 11px;background:#263a56}
-  .mt3-move button:disabled{opacity:.3}
+  .mt3-order-block{margin:10px 0 5px;padding:8px;border:1px solid #314968;border-radius:10px}
+  .mt3-order-block>summary{font-size:12px;font-weight:650;cursor:pointer;color:#b6c9e7}
+  .mt3-order-content{padding:6px 0}
+  .mt3-order-content h4{font-size:11px;color:#8fb0d9;margin:10px 0 7px}
+  .mt3-order-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 0;padding:5px 7px;border-radius:8px;background:#0e1c30}
+  .mt3-order-row>span{font-size:12px;line-height:1.3;flex:1;min-width:0;overflow-wrap:anywhere}
+  .mt3-order-buttons{display:flex;gap:5px;flex-shrink:0}
+  .mt3-order-buttons button{font-size:16px;min-width:34px;min-height:34px;padding:3px 7px;background:#263a56;border:1px solid #395475;border-radius:7px;color:#dceaff}
+  .mt3-order-buttons button:disabled{opacity:.3}
+  .mt3-order-status{font-size:11px;color:#b8cee8;min-height:12px;margin:6px 0}
   .mt3-chart{width:100%;height:175px;display:block;background:#0c192c;border:1px solid #304660;border-radius:11px;margin:8px 0}
   .mt3-muscle-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
   .mt3-muscle-side{background:#0a1728;border:1px solid #2e4562;border-radius:12px;padding:10px}
@@ -768,65 +775,177 @@ function exportHistoryJson(){
      });
      row.appendChild(select);
     });
-    const header=$('.ex-summary',el);
-    if(header&&group.ex.length>1&&!$('.mt3-move',el)){
-     const tools=document.createElement('div');tools.className='mt3-move';
-     for(const dir of [-1,1]){
-      const b=document.createElement('button');b.type='button';b.textContent=dir<0?'↑ Subir':'↓ Descer';
-      b.disabled=ei+dir<0||ei+dir>=group.ex.length;
-      b.addEventListener('click',()=>moveExercise(typeof vistaTreino==='number'?vistaTreino:0,gi,ei,dir));
-      tools.appendChild(b);
-     }
-     header.insertAdjacentElement('afterend',tools);
-    }
    });
+   // Reordenação avançada fica recolhida em "Gerenciar este grupo".
+   const tools=$('.group-tools',groupEl);
+   if(tools&&!$('.mt3-order-block',tools)){
+    montarOrganizador(tools,typeof vistaTreino==='number'?vistaTreino:0,gi,group);
+   }
   });
  }
- async function moveExercise(di,gi,index,dir){
-  const other=index+dir;
-  if(updating||other<0||other>=getCurrent()[di]?.grupos?.[gi]?.ex?.length)return;
-  updating=true;const f=getCurrent()[di],g=f.grupos[gi];
-  const before=JSON.stringify(g.ex),ids=[];
-  try{
-   if(typeof bancoFotos!=='function'||typeof lerTodasAsMidias!=='function'||typeof midiaPosicional!=='function')throw new Error('Armazenamento de mídias indisponível');
-   if((typeof midiaSomenteLocal!=='undefined'&&midiaSomenteLocal)||(typeof chavesMidiaLocal==='function'&&chavesMidiaLocal().length))throw new Error('Há mídias no modo de compatibilidade; exporte e restaure um backup completo via HTTPS antes de mover exercícios.');
-   const db=await bancoFotos(),all=await lerTodasAsMidias();
-   const moving=all.filter(item=>{
-    const m=midiaPosicional(item.id,getCurrent().length);
-    if(!m||m.dia!==di)return false;
-    const parts=/^-(\d+)-(\d+)(.*)$/.exec(m.sufixo);
-    return parts&&Number(parts[1])===gi&&(Number(parts[2])===index||Number(parts[2])===other);
-   });
-   const targets=new Map();
-   for(const item of moving){
-    const m=midiaPosicional(item.id,getCurrent().length),parts=/^-(\d+)-(\d+)(.*)$/.exec(m.sufixo);
-    const next=Number(parts[2])===index?other:index;
-    const to=m.prefixo+di+'-'+gi+'-'+next+parts[3];
-    targets.set(to,item.blob);ids.push(item.id);
+ function montarOrganizador(gerenciar,di,gi,grupo){
+  const root=document.createElement('details');root.className='mt3-order-block';
+  const summary=document.createElement('summary');summary.textContent='↕ Organizar grupos e exercícios';root.appendChild(summary);
+  const content=document.createElement('div');content.className='mt3-order-content';
+  const title=document.createElement('h4');title.textContent='Posição do grupo muscular';content.appendChild(title);
+  const grupoRow=document.createElement('div');grupoRow.className='mt3-order-row';
+  const label=document.createElement('span');label.textContent=grupo.nome;grupoRow.appendChild(label);
+  const groupButtons=document.createElement('div');groupButtons.className='mt3-order-buttons';
+  for(const direction of [-1,1]){
+   const b=document.createElement('button');b.type='button';b.textContent=direction<0?'↑':'↓';
+   b.disabled=gi+direction<0||gi+direction>=getCurrent()[di].grupos.length;
+   b.title=(direction<0?'Subir':'Descer')+' grupo '+grupo.nome;
+   b.setAttribute('aria-label',b.title);
+   b.onclick=()=>reordenarItemSeguro('grupo',di,gi,0,direction);
+   groupButtons.appendChild(b);
+  }
+  grupoRow.appendChild(groupButtons);content.appendChild(grupoRow);
+  if(grupo.ex.length>1){
+   const exTitle=document.createElement('h4');exTitle.textContent='Posição dos exercícios';content.appendChild(exTitle);
+   for(let ei=0;ei<grupo.ex.length;ei++){
+    const e=grupo.ex[ei],row=document.createElement('div');row.className='mt3-order-row';
+    const name=document.createElement('span');
+    const options=typeof opcoesExercicio==='function'?opcoesExercicio(e):[{nome:e.nome}];
+    const active=typeof indiceOpcao==='function'?indiceOpcao(e,options):0;
+    name.textContent=options[active]?.nome||e.nome;row.appendChild(name);
+    const actions=document.createElement('div');actions.className='mt3-order-buttons';
+    for(const direction of [-1,1]){
+     const b=document.createElement('button');b.type='button';b.textContent=direction<0?'↑':'↓';
+     b.disabled=ei+direction<0||ei+direction>=grupo.ex.length;
+     b.title=(direction<0?'Subir':'Descer')+' exercício '+name.textContent;
+     b.setAttribute('aria-label',b.title);
+     b.onclick=()=>reordenarItemSeguro('exercicio',di,gi,ei,direction);
+     actions.appendChild(b);
+    }
+    row.appendChild(actions);content.appendChild(row);
    }
-   await new Promise((resolve,reject)=>{
-    const tx=db.transaction(FOTO_STORE,'readwrite'),store=tx.objectStore(FOTO_STORE);
-    for(const id of ids)store.delete(id);
-    for(const [id,blob] of targets)store.put(blob,id);
-    tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error||new Error('Falha ao mover arquivos'));tx.onabort=()=>reject(tx.error||new Error('Transação cancelada'));
-   });
+  }
+  const message=document.createElement('p');message.className='mt3-order-status';
+  message.setAttribute('role','status');message.setAttribute('aria-live','polite');
+  content.appendChild(message);root.appendChild(content);gerenciar.appendChild(root);
+ }
+ let ordenacaoOcupada=false;
+ function destinoDeMidia(id,di,kind,gi,from,to){
+  const m=typeof midiaPosicional==='function'?midiaPosicional(id,getCurrent().length):null;
+  if(!m||m.dia!==di)return null;
+  const parts=/^-(\d+)-(\d+)(.*)$/.exec(m.sufixo);
+  if(!parts)return null;
+  const group=Number(parts[1]),ex=Number(parts[2]),rest=parts[3];
+  if(kind==='grupo'){
+   if(group!==from&&group!==to)return null;
+   return m.prefixo+di+'-'+(group===from?to:from)+'-'+ex+rest;
+  }
+  if(group!==gi||(ex!==from&&ex!==to))return null;
+  return m.prefixo+di+'-'+gi+'-'+(ex===from?to:from)+rest;
+ }
+ async function capturarMidiasOrdenacao(db,di,kind,gi,from,to){
+  return new Promise((resolve,reject)=>{
+   const tx=db.transaction(FOTO_STORE,'readonly'),store=tx.objectStore(FOTO_STORE),result=[];
+   const req=store.openCursor();
+   req.onsuccess=()=>{
+    const cursor=req.result;
+    if(!cursor)return;
+    const novo=destinoDeMidia(cursor.key,di,kind,gi,from,to);
+    if(novo&&novo!==cursor.key)result.push({antes:cursor.key,depois:novo,blob:cursor.value});
+    cursor.continue();
+   };
+   req.onerror=()=>reject(req.error||new Error('Falha ao ler as mídias'));
+   tx.oncomplete=()=>resolve(result);
+   tx.onerror=()=>reject(tx.error||new Error('Erro na leitura das mídias'));
+   tx.onabort=()=>reject(tx.error||new Error('Leitura de mídias cancelada'));
+  });
+ }
+ function transacaoMidiasOrdenacao(db,apagadas,gravadas){
+  return new Promise((resolve,reject)=>{
+   let tx;
    try{
-    [g.ex[index],g.ex[other]]=[g.ex[other],g.ex[index]];
-    salvar();
-   }catch(err){
-    g.ex=JSON.parse(before);
-    await new Promise((resolve,reject)=>{
-     const tx=db.transaction(FOTO_STORE,'readwrite'),store=tx.objectStore(FOTO_STORE);
-     for(const id of targets.keys())store.delete(id);
-     for(const item of moving)store.put(item.blob,item.id);
-     tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error||new Error('Rollback falhou'));
-    });
-    throw err;
+    tx=db.transaction(FOTO_STORE,'readwrite');
+    const store=tx.objectStore(FOTO_STORE);
+    for(const id of apagadas)store.delete(id);
+    for(const [id,blob] of gravadas)store.put(blob,id);
+   }catch(err){reject(err);return}
+   tx.oncomplete=resolve;
+   tx.onerror=()=>reject(tx.error||new Error('Falha ao gravar as mídias'));
+   tx.onabort=()=>reject(tx.error||new Error('Transação de mídias cancelada'));
+  });
+ }
+ function mudarIdCronometro(kind,di,gi,from,to){
+  if(typeof T==='undefined'||!T.id)return;
+  const p=/^(\d+)-(\d+)-(\d+)$/.exec(T.id);if(!p||Number(p[1])!==di)return;
+  const grp=Number(p[2]),ex=Number(p[3]);
+  if(kind==='grupo'){
+   if(grp===from||grp===to)T.id=di+'-'+(grp===from?to:from)+'-'+ex;
+  }else if(grp===gi&&(ex===from||ex===to)){
+   T.id=di+'-'+gi+'-'+(ex===from?to:from);
+  }
+ }
+ async function reordenarItemSeguro(kind,di,gi,indice,direction){
+  if(ordenacaoOcupada||!['grupo','exercicio'].includes(kind)||![-1,1].includes(direction))return;
+  const ficha=getCurrent()[di];if(!ficha)return;
+  const list=kind==='grupo'?ficha.grupos:ficha.grupos[gi]?.ex;
+  const from=kind==='grupo'?gi:indice,to=from+direction;
+  if(!list||to<0||to>=list.length)return;
+  const oldJson=localStorage.getItem(PRIMARY),snapshot=JSON.stringify(getCurrent());
+  const originalScroll=window.scrollY;
+  const actions=$('.mt3-order-block button');
+  const status=$('.mt3-order-status').find(x=>x.isConnected);
+  ordenacaoOcupada=true;actions.forEach(b=>b.disabled=true);
+  if(status)status.textContent='Preservando a posição, as imagens e os vídeos...';
+  let movidas=[],transacionou=false,trocou=false,salvou=false,rollbackErro=null;
+  try{
+   if(typeof midiaSomenteLocal!=='undefined'&&midiaSomenteLocal||
+       typeof chavesMidiaLocal==='function'&&chavesMidiaLocal().length)
+    throw new Error('Existem mídias no armazenamento de compatibilidade. Faça backup e restaure via HTTPS antes de reorganizar.');
+   const db=await bancoFotos();
+   movidas=await capturarMidiasOrdenacao(db,di,kind,gi,from,to);
+   if(snapshot!==JSON.stringify(getCurrent()))throw new Error('A ficha mudou durante a operação. Tente novamente.');
+   const destino=new Set(movidas.map(x=>x.depois));
+   if(destino.size!==movidas.length)throw new Error('Há identificadores de mídia duplicados na troca.');
+   if(movidas.length){
+    await transacaoMidiasOrdenacao(db,movidas.map(x=>x.antes),movidas.map(x=>[x.depois,x.blob]));
+    transacionou=true;
    }
-   window.dispatchEvent(new Event('meu-treino-midias-alteradas'));
+   if(snapshot!==JSON.stringify(getCurrent()))throw new Error('A ficha mudou durante a gravação. Tente novamente.');
+   [list[from],list[to]]=[list[to],list[from]];trocou=true;
+   salvar();salvou=true;
+   mudarIdCronometro(kind,di,gi,from,to);
+   if(movidas.length)window.dispatchEvent(new Event('meu-treino-midias-alteradas'));
    render();
-  }catch(err){alert('Não foi possível reorganizar este exercício: '+err.message+'. Nenhum arquivo deve ser apagado; confira o backup antes de tentar novamente.')}
-  finally{updating=false}
+   // Reabre os controles sem expor ferramentas durante a execução do treino.
+   const finalGi=kind==='grupo'?to:gi,groupEl=$('#app .group')[finalGi];
+   const panel=$('.group-tools',groupEl);
+   if(panel){
+    panel.open=true;
+    const organizer=$('.mt3-order-block',panel);if(organizer)organizer.open=true;
+   }
+   window.requestAnimationFrame?.(()=>window.scrollTo(0,originalScroll));
+  }catch(err){
+   if(!salvou){
+    if(trocou)[list[from],list[to]]=[list[to],list[from]];
+    if(transacionou){
+     try{
+      const db=await bancoFotos();
+      await transacaoMidiasOrdenacao(db,movidas.map(x=>x.depois),movidas.map(x=>[x.antes,x.blob]));
+     }catch(e){rollbackErro=e}
+    }
+    try{
+     if(oldJson===null)localStorage.removeItem(PRIMARY);
+     else localStorage.setItem(PRIMARY,oldJson);
+    }catch(e){rollbackErro ||= e}
+   }
+   alert('Não foi possível '+(kind==='grupo'?'mover o grupo':'mover o exercício')+': '+err.message+
+    (rollbackErro?' ATENÇÃO: a recuperação automática falhou. Não reorganize mais arquivos; restaure seu backup completo.':' Os dados anteriores foram mantidos.'));
+   if(rollbackErro)console.error('Falha ao reverter ordenação',rollbackErro);
+  }finally{
+   ordenacaoOcupada=false;actions.forEach(b=>{if(b.isConnected)b.disabled=false});
+   if(status?.isConnected)status.textContent='';
+  }
+ }
+ async function moveExercise(di,gi,index,dir){
+  return reordenarItemSeguro('exercicio',di,gi,index,dir);
+ }
+ async function moveGroup(di,gi,dir){
+  return reordenarItemSeguro('grupo',di,gi,0,dir);
  }
  function openVersionsDb(){
   return new Promise((resolve,reject)=>{
