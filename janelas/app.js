@@ -149,6 +149,20 @@ function garantirIdsFichas(){
  if(alterado)localStorage.setItem(KEY,JSON.stringify(dados));
 }
 garantirIdsFichas();
+// Identidade estável de cada exercício, independente da posição nas fichas.
+// As mídias antigas continuam nas chaves originais por segurança nesta versão.
+function novoIdExercicio(){return 'ex_'+(crypto.randomUUID?.()||Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,12))}
+function garantirIdsExercicios(){
+ const usados=new Set();let mudou=false;
+ for(const ficha of dados)for(const grupo of ficha.grupos||[])for(const e of grupo.ex||[]){
+  if(typeof e.mt3id!=='string'||!e.mt3id.trim()||usados.has(e.mt3id)){
+   e.mt3id=novoIdExercicio();mudou=true;
+  }
+  usados.add(e.mt3id);
+ }
+ return mudou;
+}
+if(garantirIdsExercicios())localStorage.setItem(KEY,JSON.stringify(dados));
 if(!localStorage.getItem(KEY))localStorage.setItem(PLANO_KEY,PLANO_ID);
 // Registros de carga/repetições são a referência permanente de cada exercício.
 // As marcações S1/S2/S3 representam apenas a sessão do dia corrente.
@@ -287,7 +301,10 @@ function validarImagemAnatomica(file){
  // A imagem original é guardada sem recompressão, preservando os textos legíveis.
  return file;
 }
-function salvar(){localStorage.setItem(KEY,JSON.stringify(dados))}
+function salvar(){
+ garantirIdsExercicios();
+ localStorage.setItem(KEY,JSON.stringify(dados));
+}
 function fmt(s){s=Math.max(0,Math.ceil(s));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')}
 function beep(){try{const a=new AudioContext(),o=a.createOscillator(),g=a.createGain();o.connect(g);g.connect(a.destination);o.frequency.value=900;g.gain.value=.15;o.start();setTimeout(()=>o.stop(),300)}catch{} if(navigator.vibrate)navigator.vibrate([300,150,500])}
 function iniciar(id,seg,tipo='series'){clearInterval(T.intervalo);T={id,rest:+seg||0,rodando:true,ultimo:Date.now(),intervalo:null,tipo};T.intervalo=setInterval(tick,250);renderRelogios()}
@@ -1243,6 +1260,7 @@ function ajustarRemadaArticuladaTronco(){
 let vistaTreino=posicaoAtual();
 function render(){
  garantirIdsFichas();
+ garantirIdsExercicios();
  ajustarRemadaArticuladaTronco();
  revisarDescansosCadastrados();
  prepararSessoes();
