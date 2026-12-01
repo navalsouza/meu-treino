@@ -1535,11 +1535,32 @@ async function exportarBackup(){
  if(backupEmCurso)return;
  bloquearBackup(true);
  try{
-  statusBackup('Reunindo registros e mídias...');
-  const obj=await gerarObjetoBackup();
-  const info=baixarObjetoBackup(obj);
-  statusBackup(`✓ Backup preparado: ${info.nome} (${info.tamanho} MB; ${obj.midias.length} mídias). Confira na pasta Downloads antes de apagar versões antigas.`);
- }catch(err){statusBackup('Não foi possível exportar: '+err.message,true)}
+  if(!window.MeuTreinoZip?.criar)throw new Error('Módulo ZIP indisponível. Atualize o aplicativo para carregar os arquivos offline.');
+  statusBackup('Reunindo dados e arquivos binários...');
+  const armazenamento={};
+  for(const key of chavesDoTreino()){
+   const val=localStorage.getItem(key);if(val!==null)armazenamento[key]=val;
+  }
+  const midias=await lerTodasAsMidias();
+  const backup=await window.MeuTreinoZip.criar(armazenamento,midias,step=>{
+   statusBackup('Preparando ZIP: '+step.done+'/'+step.total+' arquivos...');
+  });
+  const nome='backup-meu-treino-'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+'.zip';
+  const url=URL.createObjectURL(backup.blob),a=document.createElement('a');
+  a.href=url;a.download=nome;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),120000);
+  statusBackup('✓ Backup ZIP preparado: '+nome+' ('+(backup.blob.size/1048576).toFixed(1)+' MB; '+backup.arquivos+' mídias). Verifique Downloads. O formato ZIP não transforma vídeos em Base64.');
+ }catch(err){statusBackup('Não foi possível preparar o ZIP: '+err.message,true)}
+ finally{bloquearBackup(false)}
+}
+async function exportarBackupLegado(){
+ if(backupEmCurso)return;
+ if(!confirm('O backup JSON legado converte vídeos em Base64 e pode consumir muita memória. Recomenda-se usar o novo backup ZIP. Continuar com JSON?'))return;
+ bloquearBackup(true);
+ try{
+  const obj=await gerarObjetoBackup(),info=baixarObjetoBackup(obj);
+  statusBackup('✓ Backup JSON legado preparado: '+info.nome+' ('+info.tamanho+' MB). Confira Downloads.');
+ }catch(err){statusBackup('Erro no backup JSON legado: '+err.message,true)}
  finally{bloquearBackup(false)}
 }
 function conferirObjetoBackup(obj){
@@ -1591,13 +1612,26 @@ async function restaurarBackup(file){
  if(backupEmCurso||!file)return;
  bloquearBackup(true);
  try{
-  statusBackup('Lendo e verificando o arquivo...');
-  const obj=JSON.parse(await file.text()),novosDias=conferirObjetoBackup(obj);
-  const msg=`Este backup contém ${novosDias.length} dias de treino e ${obj.midias.length} arquivos de mídia.\n\nA restauração SUBSTITUI os treinos, biblioteca e mídias que estão neste navegador.\n\nVocê já baixou um backup dos seus dados atuais?`;
+  statusBackup('Identificando e conferindo arquivo...');
+  let obj,midias=[];
+  const initial=new Uint8Array(await file.slice(0,4).arrayBuffer());
+  if(initial.length===4&&initial[0]===0x50&&initial[1]===0x4B&&initial[2]===0x03&&initial[3]===0x04){
+   if(!window.MeuTreinoZip?.ler)throw new Error('Leitor ZIP indisponível. Atualize o aplicativo.');
+   const pacote=await window.MeuTreinoZip.ler(file,step=>{
+    statusBackup('Validando ZIP: '+step.done+'/'+step.total+' mídias...');
+   });
+   obj=pacote.treino;midias=pacote.midias;
+  }else{
+   // Backups JSON anteriores continuam válidos, inclusive no Drive.
+   obj=JSON.parse(await file.text());
+   for(const m of obj.midias||[]){
+    statusBackup('Verificando mídias antigas: '+(midias.length+1)+'/'+obj.midias.length+'...');
+    midias.push({id:m.id,blob:dataUrlEmBlob(m.conteudo)});
+   }
+  }
+  const novosDias=conferirObjetoBackup(obj);
+  const msg=`Este backup contém ${novosDias.length} fichas e ${midias.length} arquivos de mídia.\n\nA restauração SUBSTITUI as fichas, o histórico e as mídias deste navegador.\n\nVocê já exportou seu backup atual?`;
   if(!confirm(msg)){statusBackup('Restauração cancelada. Nenhum dado foi alterado.');return}
-  // Prepara e valida as mídias antes de modificar o armazenamento existente.
-  const midias=[];let n=0;
-  for(const m of obj.midias){statusBackup(`Verificando mídias: ${++n}/${obj.midias.length}...`);midias.push({id:m.id,blob:dataUrlEmBlob(m.conteudo)})}
   // Salva uma cópia de recuperação das informações textuais no navegador.
   const snapshot={};for(const k of chavesDoTreino())snapshot[k]=localStorage.getItem(k);
   const marcador='backup_antes_restauracao_'+new Date().toISOString().replace(/[:.]/g,'-');
@@ -1622,6 +1656,7 @@ async function restaurarBackup(file){
  finally{bloquearBackup(false);$backupArquivo.value=''}
 }
 $backupExportar.addEventListener('click',exportarBackup);
+document.getElementById('exportarBackupLegado')?.addEventListener('click',exportarBackupLegado);
 $backupImportar.addEventListener('click',()=>$backupArquivo.click());
 $backupArquivo.addEventListener('change',()=>restaurarBackup($backupArquivo.files[0]));
 
