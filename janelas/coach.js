@@ -887,8 +887,9 @@ function exportHistoryJson(){
   if(!list||to<0||to>=list.length)return;
   const oldJson=localStorage.getItem(PRIMARY),snapshot=JSON.stringify(getCurrent());
   const originalScroll=window.scrollY;
-  const actions=$('.mt3-order-block button');
-  const status=$('.mt3-order-status').find(x=>x.isConnected);
+  const actions=[...document.querySelectorAll('.mt3-order-block button')];
+  const estadosBotoes=actions.map(b=>[b,b.disabled]);
+  const status=[...document.querySelectorAll('.mt3-order-status')].find(x=>x.isConnected);
   ordenacaoOcupada=true;actions.forEach(b=>b.disabled=true);
   if(status)status.textContent='Preservando a posição, as imagens e os vídeos...';
   let movidas=[],transacionou=false,trocou=false,salvou=false,rollbackErro=null;
@@ -912,7 +913,7 @@ function exportHistoryJson(){
    if(movidas.length)window.dispatchEvent(new Event('meu-treino-midias-alteradas'));
    render();
    // Reabre os controles sem expor ferramentas durante a execução do treino.
-   const finalGi=kind==='grupo'?to:gi,groupEl=$('#app .group')[finalGi];
+   const finalGi=kind==='grupo'?to:gi,groupEl=document.querySelectorAll('#app .group')[finalGi];
    const panel=$('.group-tools',groupEl);
    if(panel){
     panel.open=true;
@@ -933,11 +934,15 @@ function exportHistoryJson(){
      else localStorage.setItem(PRIMARY,oldJson);
     }catch(e){rollbackErro ||= e}
    }
-   alert('Não foi possível '+(kind==='grupo'?'mover o grupo':'mover o exercício')+': '+err.message+
-    (rollbackErro?' ATENÇÃO: a recuperação automática falhou. Não reorganize mais arquivos; restaure seu backup completo.':' Os dados anteriores foram mantidos.'));
+   if(salvou){
+    alert('A ordem foi salva, mas a tela não atualizou: '+err.message+'. Atualize a página para ver a mudança.');
+   }else{
+    alert('Não foi possível '+(kind==='grupo'?'mover o grupo':'mover o exercício')+': '+err.message+
+     (rollbackErro?' ATENÇÃO: a recuperação automática falhou. Não reorganize mais arquivos; confira seu backup completo.':' A operação foi revertida.'));
+   }
    if(rollbackErro)console.error('Falha ao reverter ordenação',rollbackErro);
   }finally{
-   ordenacaoOcupada=false;actions.forEach(b=>{if(b.isConnected)b.disabled=false});
+   ordenacaoOcupada=false;estadosBotoes.forEach(([b,wasDisabled])=>{if(b.isConnected)b.disabled=wasDisabled});
    if(status?.isConnected)status.textContent='';
   }
  }
