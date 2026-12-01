@@ -864,6 +864,17 @@ function ativarAlternativa(e,indice,opcoes){
  salvar();return true;
 }
 
+const urlsMidiasVisiveis=new Set();
+function criarUrlMidia(blob){
+ const u=URL.createObjectURL(blob);urlsMidiasVisiveis.add(u);return u;
+}
+function revogarUrlMidia(u){
+ if(!u)return;urlsMidiasVisiveis.delete(u);URL.revokeObjectURL(u);
+}
+function liberarUrlsMidias(){
+ for(const u of urlsMidiasVisiveis)URL.revokeObjectURL(u);
+ urlsMidiasVisiveis.clear();
+}
 function renderEx(e,di,gi,ei){
  const id=di+'-'+gi+'-'+ei;
  const opcoes=opcoesExercicio(e),ativa=indiceOpcao(e,opcoes);
@@ -906,7 +917,7 @@ function renderEx(e,di,gi,ei){
   </div>
   <div class="series-title"><b>Minhas séries</b><span>Toque em S1 para concluir</span></div>
   <div class="series-head"><span>Série</span><span>Carga (kg)</span><span>Reps</span><span title="Repetições em reserva">RIR</span></div>
-  ${e.sets.map((s,i)=>`<div class="series" data-s="${i}"><button type="button" class="${s.ok?'done':'alt'} concluir" aria-pressed="${s.ok}" aria-label="${s.ok?'Desmarcar':'Concluir'} série ${i+1}">${s.ok?'✓ S'+(i+1):'S'+(i+1)}</button><input class="kg" type="number" step="0.5" placeholder="kg" aria-label="Carga da série ${i+1} em kg" value="${esc(s.kg)}"><input class="rp" type="number" placeholder="reps" aria-label="Repetições da série ${i+1}" value="${esc(s.reps)}"></div>`).join('')}
+  ${e.sets.map((s,i)=>`<div class="series" data-s="${i}"><button type="button" class="${s.ok?'done':'alt'} concluir" aria-pressed="${s.ok}" aria-label="${s.ok?'Desmarcar':'Concluir'} série ${i+1}">${s.ok?'✓ S'+(i+1):'S'+(i+1)}</button><input class="kg" type="number" step="0.5" placeholder="kg" aria-label="Carga da série ${i+1} em kg" value="${esc(s.kg)}"><input class="rp" type="number" placeholder="reps" aria-label="Repetições da série ${i+1}" value="${esc(s.reps)}"><select class="mt3-rir" aria-label="RIR da série ${i+1}" title="Repetições em reserva"><option value="" ${s.rir==null||s.rir===''?'selected':''}></option>${[0,1,2,3,4,5].map(n=>`<option value="${n}" ${s.rir!==null&&s.rir!==''&&Number(s.rir)===n?'selected':''}>${n===5?'5+':n}</option>`).join('')}</select></div>`).join('')}
   <div class="timerbox" data-timer="${id}" data-desc="${tempoDescanso.series}" data-troca="${tempoDescanso.troca}">
    <div class="timearea"><div class="small modo-descanso-label">Entre séries</div><div class="clock">${T.id===id?fmt(T.rest):fmt(tempoDescanso.series)}</div></div>
    <button class="start">▶ Iniciar</button><button class="reset" title="Zerar descanso" aria-label="Zerar descanso">↺</button>
@@ -996,14 +1007,42 @@ function renderEx(e,di,gi,ei){
   const x=q('.timerbox');selecionarDescanso(id,tipo,+(tipo==='troca'?x.dataset.troca:x.dataset.desc));
  });
  q('.obs').oninput=x=>{e.obs=x.target.value;salvar()};
- d.querySelectorAll('.series').forEach(r=>{const i=+r.dataset.s,s=e.sets[i];r.querySelector('.kg').oninput=x=>{s.kg=x.target.value;salvar()};r.querySelector('.rp').oninput=x=>{s.reps=x.target.value;salvar()};r.querySelector('.concluir').onclick=()=>{s.ok=!s.ok;salvar();render()}});
+ d.querySelectorAll('.series').forEach(r=>{
+  const i=+r.dataset.s,s=e.sets[i],botao=r.querySelector('.concluir');
+  r.querySelector('.kg').oninput=x=>{s.kg=x.target.value;salvar()};
+  r.querySelector('.rp').oninput=x=>{s.reps=x.target.value;salvar()};
+  r.querySelector('.mt3-rir').onchange=x=>{s.rir=x.target.value===''?null:Number(x.target.value);salvar()};
+  botao.onclick=()=>{
+   const anterior=!!s.ok;
+   s.ok=!anterior;
+   try{salvar()}catch(err){
+    s.ok=anterior;
+    alert('Não foi possível salvar a série. Nenhum registro foi alterado: '+err.message);
+    return;
+   }
+   // Apenas indicadores são atualizados: vídeos, imagens e rolagem ficam intactos.
+   botao.classList.toggle('done',!!s.ok);
+   botao.classList.toggle('alt',!s.ok);
+   botao.textContent=s.ok?'✓ S'+(i+1):'S'+(i+1);
+   botao.setAttribute('aria-pressed',String(!!s.ok));
+   botao.setAttribute('aria-label',(s.ok?'Desmarcar':'Concluir')+' série '+(i+1));
+   const count=d.querySelector('.ex-indicator');
+   if(count)count.textContent=e.sets.filter(x=>x.ok).length+'/'+e.series;
+   const day=document.querySelector('#app .day-counter'),dia=dados[vistaTreino];
+   if(day&&dia){
+    const feitas=dia.grupos.reduce((n,g)=>n+g.ex.reduce((total,ex)=>total+(ex.sets||[]).filter(x=>x.ok).length,0),0);
+    const previstas=dia.grupos.reduce((n,g)=>n+g.ex.reduce((total,ex)=>total+(Number(ex.series)||0),0),0);
+    day.textContent=feitas+'/'+previstas+' séries';
+   }
+  };
+ });
  q('.start').onclick=()=>{const x=q('.timerbox'),tipo=T.id===id&&T.tipo==='troca'?'troca':'series';const seg=+(tipo==='troca'?x.dataset.troca:x.dataset.desc)||0;if(T.id!==id||T.rest<=0)iniciar(id,seg,tipo);else pausa()};q('.reset').onclick=()=>{if(T.id===id)zerar();else renderRelogios()};
  const anatomiaId=idMidiaOpcao('anatomia',id,ativa);
  const anatPreview=q('.anatomiapreview'),anatPlaceholder=q('.anatomiaplaceholder'),anatBot=q('.anatomiabotoes'),anatAviso=q('.anatomiaaviso');
  let anatUrl=null;
  function atualizarAnatomia(blob){
-  if(anatUrl)URL.revokeObjectURL(anatUrl);
-  anatUrl=blob?URL.createObjectURL(blob):null;
+  if(anatUrl)revogarUrlMidia(anatUrl);
+  anatUrl=blob?criarUrlMidia(blob):null;
   if(anatUrl){anatPreview.src=anatUrl;anatPreview.style.display='block';anatPlaceholder.style.display='none';anatBot.classList.add('midiaoculto')}
   else{anatPreview.removeAttribute('src');anatPreview.style.display='none';anatPlaceholder.style.display='flex';anatBot.classList.remove('midiaoculto')}
  }
@@ -1024,8 +1063,8 @@ function renderEx(e,di,gi,ei){
  const fotoId=idMidiaOpcao('foto',id,ativa), videoId=idMidiaOpcao('video',id,ativa), preview=q('.fotopreview'), aviso=q('.fotoaviso');
  const fotobotoes=q('.fotobotoes'),fotoPanel=q('.exec-foto');let previewUrl=null;
  function atualizarPreview(blob){
-  if(previewUrl)URL.revokeObjectURL(previewUrl);
-  previewUrl=blob?URL.createObjectURL(blob):null;
+  if(previewUrl)revogarUrlMidia(previewUrl);
+  previewUrl=blob?criarUrlMidia(blob):null;
   fotoPanel.hidden=!blob;atualizarVisibilidadeMidias();
   if(previewUrl){preview.src=previewUrl;preview.style.display='block'}
   else{preview.removeAttribute('src');preview.style.display='none'}
@@ -1051,13 +1090,13 @@ function renderEx(e,di,gi,ei){
  function mostrarVideo(){
   const antigo=videohost.querySelector('video');if(antigo)antigo.pause();
   videohost.replaceChildren();
-  if(videoUrl){URL.revokeObjectURL(videoUrl);videoUrl=null}
+  if(videoUrl){revogarUrlMidia(videoUrl);videoUrl=null}
   videoPanel.hidden=listaVideos.length===0;
   atualizarVisibilidadeMidias();
   if(!listaVideos.length)return;
   indiceVideo=Math.max(0,Math.min(indiceVideo,listaVideos.length-1));
   const item=listaVideos[indiceVideo];
-  videoUrl=URL.createObjectURL(item.blob);
+  videoUrl=criarUrlMidia(item.blob);
   const wrap=document.createElement('div');wrap.className='midiavisual video-carrossel';
   const v=document.createElement('video');v.controls=true;v.preload='metadata';v.playsInline=true;v.src=videoUrl;
   const op=document.createElement('button');op.className='midiaopcoes';op.textContent='⋯';op.type='button';op.title='Gerenciar este vídeo';op.setAttribute('aria-label','Opções do vídeo '+(indiceVideo+1));
@@ -1557,7 +1596,7 @@ function render(){
  ajustarRemadaArticuladaTronco();
  revisarDescansosCadastrados();
  prepararSessoes();
- const app=document.getElementById('app');app.replaceChildren();
+ const app=document.getElementById('app');liberarUrlsMidias();app.replaceChildren();
  if(vistaTreino>=dados.length||vistaTreino<0)vistaTreino=posicaoAtual();
  const tabs=document.getElementById('treinoTabs');tabs.replaceChildren();
  dados.forEach((dia,di)=>{
