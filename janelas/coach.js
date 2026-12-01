@@ -181,17 +181,19 @@
   const d0=`${min.getFullYear()}-${String(min.getMonth()+1).padStart(2,'0')}-${String(min.getDate()).padStart(2,'0')}`;
   return getHistory().filter(h=>h.date>=d0).flatMap(h=>(h.exercises||[]).flatMap(e=>(e.sets||[]).map(s=>({...s,date:h.date,grupo:e.grupo,nome:e.nome,baseId:e.baseId,opcao:e.opcao,uid:h.fichaUid,ficha:h.fichaNome}))));
  }
+ function idsExercicio(e){return [e?.mt3id,e?.mt3legacyId].filter(Boolean)}
+ function registroDoExercicio(reg,e,option){return idsExercicio(e).includes(reg?.baseId)&&reg?.opcao===option}
  function lastOfExercise(fichaUid,exId,option){
   for(const entry of getHistory().slice().sort((a,b)=>b.date.localeCompare(a.date))){
    if(entry.fichaUid!==fichaUid||entry.date>=hoje())continue;
-   const x=(entry.exercises||[]).find(x=>x.baseId===exId&&x.opcao===option);
+   const x=(entry.exercises||[]).find(x=>(Array.isArray(exId)?exId:[exId]).includes(x.baseId)&&x.opcao===option);
    if(x)return {...x,date:entry.date};
   }
   return null;
  }
  function nextProgress(e,f,gi,ei){
   const active=Number(e.opcaoAtiva)||0;
-  const prev=lastOfExercise(f.uid,e.mt3id,active);
+  const prev=lastOfExercise(f.uid,idsExercicio(e),active);
   const sets=(e.sets||[]).filter(v=>v.ok&&num(v.kg)>0&&toInt(v.reps)>0);
   const reps=String(e.reps||'').match(/(\d+)\s*[-–]\s*(\d+)/);
   const upper=reps?Number(reps[2]):null;
@@ -215,7 +217,7 @@ function consultProgress(f,e,option=0){
  const matches=[];
  for(const h of getHistory()){
   if(h.fichaUid!==f.uid)continue;
-  const ex=(h.exercises||[]).find(x=>x.baseId===e.mt3id&&x.opcao===option&&(x.sets||[]).length);
+  const ex=(h.exercises||[]).find(x=>registroDoExercicio(x,e,option)&&(x.sets||[]).length);
   if(ex)matches.push({date:h.date,startedAt:h.startedAt||h.updatedAt||h.date,finished:!!h.finishedAt,...ex});
  }
  matches.sort((a,b)=>String(b.startedAt).localeCompare(String(a.startedAt)));
@@ -248,7 +250,7 @@ function fillAdvancedProgress(){
    const e=f.grupos[gi].ex[ei];
    const opts=typeof opcoesExercicio==='function'?opcoesExercicio(e):[{nome:e.nome}];
    for(let ai=0;ai<opts.length;ai++){
-    if(ai>0&&Number(e.opcaoAtiva)!==ai&&!(e.abasVisiveis||[]).includes(ai)&&!getHistory().some(h=>h.fichaUid===f.uid&&(h.exercises||[]).some(x=>x.baseId===e.mt3id&&x.opcao===ai)))continue;
+    if(ai>0&&Number(e.opcaoAtiva)!==ai&&!(e.abasVisiveis||[]).includes(ai)&&!getHistory().some(h=>h.fichaUid===f.uid&&(h.exercises||[]).some(x=>registroDoExercicio(x,e,ai))))continue;
     const option=document.createElement('option');
     option.value=[di,gi,ei,ai].join('|');
     option.textContent=(typeof rotuloTreino==='function'?rotuloTreino(di):'Ficha '+(di+1))+' · '+opts[ai].nome;
@@ -282,7 +284,7 @@ function restAdvice(f,e,ai=0){
  const legs=/quadriceps|posterior|gluteo|perna|panturrilha|adutor|abdutor/.test(norm(group));
  if(legs&&(rec.corrida==='forte'||rec.corrida==='moderada')){bump+=30;notes.push('corrida recente antes de pernas')}
  const hist=getHistory().filter(h=>h.fichaUid===f.uid).sort((a,b)=>String(b.startedAt||b.updatedAt||b.date).localeCompare(String(a.startedAt||a.updatedAt||a.date)));
- const last=hist.map(h=>(h.exercises||[]).find(x=>x.baseId===e.mt3id&&x.opcao===ai&&(x.sets||[]).length>=2)).find(Boolean);
+ const last=hist.map(h=>(h.exercises||[]).find(x=>registroDoExercicio(x,e,ai)&&(x.sets||[]).length>=2)).find(Boolean);
  if(last){
   const items=last.sets.filter(x=>x.kg>0&&x.reps>0);
   if(items.length>=2){
@@ -684,7 +686,7 @@ async function renderAnatomicalGallery(){
    const e=f.grupos[gi].ex[ei];
    const opts=typeof opcoesExercicio==='function'?opcoesExercicio(e):[{nome:e.nome}];
    for(let opt=0;opt<opts.length;opt++){
-    if(!performed.has(f.uid+'|'+e.mt3id+'|'+opt))continue;
+    if(!idsExercicio(e).some(id=>performed.has(f.uid+'|'+id+'|'+opt)))continue;
     hits.push({id:typeof idMidiaOpcao==='function'?idMidiaOpcao('anatomia',di+'-'+gi+'-'+ei,opt):null,nome:opts[opt].nome});
    }
   }
