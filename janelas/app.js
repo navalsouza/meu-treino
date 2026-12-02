@@ -170,6 +170,37 @@ if(!localStorage.getItem(KEY))localStorage.setItem(PLANO_KEY,PLANO_ID);
 // Registros de carga/repetições são a referência permanente de cada exercício.
 // As marcações S1/S2/S3 representam apenas a sessão do dia corrente.
 function dataLocal(){const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
+// Treino adaptativo: estado temporário por posição lógica de série, sem mudar fichas ou mídias.
+function prioridadeExercicio(e){
+ if(['essencial','complementar','opcional','livre'].includes(e.prioridadeTreino))return e.prioridadeTreino;
+ const n=normalizarTexto(e.nome).trim();
+ if(/^(supino inclinado|supino reto|elevacao lateral|crucifixo inverso|triceps na polia com corda|puxada frontal|remada baixa|rosca inclinad[ao]|abdominal na maquina|leg press|mesa ou cadeira flexora|terra romeno|panturrilha)/.test(n))return 'essencial';
+ if(/^(voador|desenvolvimento|triceps frances|remada unilateral|remada articulada|pulldown|rosca scott|rosca martelo|abdomen infra|prancha|cadeira extensora|elevacao pelvica|abducao)/.test(n))return 'complementar';
+ if(/^(paralelas|elevacao frontal|triceps testa|triceps coice|rosca concentrada|abdomen crunch|abdomen supra)/.test(n))return 'opcional';
+ return 'livre';
+}
+function rotuloPrioridade(e){return ({essencial:'Essencial',complementar:'Complementar',opcional:'Opcional',livre:'Sem prioridade'})[prioridadeExercicio(e)]}
+function puladasDaSessao(e){
+ const v=e.adaptacaoSessao;
+ return v&&v.data===dataLocal()&&v.puladas&&typeof v.puladas==='object'?v.puladas:{};
+}
+function resumoAdaptativoExercicio(e){
+ const previstas=Math.max(0,Math.floor(Number(e.series)||0));
+ const feitas=new Set();let realizadas=0;
+ const variantes={...(e.registrosOpcoes||{}),[String(Number(e.opcaoAtiva)||0)]:{sets:e.sets||[]}};
+ if(e.sessaoData===dataLocal())for(const v of Object.values(variantes))for(const [i,set] of (v.sets||[]).entries()){
+  if(set.ok){realizadas++;if(i<previstas)feitas.add(i)}
+ }
+ const puladas=Object.entries(puladasDaSessao(e)).filter(([i])=>/^\d+$/.test(i)&&Number(i)<previstas&&!feitas.has(Number(i))).map(([i,motivo])=>({numero:Number(i)+1,motivo:String(motivo||'Sem motivo informado')}));
+ return {previstas,realizadas,cobertas:feitas.size,puladas,pendentes:Math.max(0,previstas-feitas.size-puladas.length),indicesFeitos:[...feitas]};
+}
+function resumoAdaptativoFicha(ficha){
+ const itens=(ficha?.grupos||[]).flatMap(g=>(g.ex||[]).map(e=>({grupo:g.nome,baseId:e.mt3id,nome:e.nome,prioridade:prioridadeExercicio(e),...resumoAdaptativoExercicio(e)})));
+ return itens.reduce((a,e)=>({previstas:a.previstas+e.previstas,realizadas:a.realizadas+e.realizadas,cobertas:a.cobertas+e.cobertas,puladas:a.puladas+e.puladas.length,pendentes:a.pendentes+e.pendentes,itens:a.itens}),{previstas:0,realizadas:0,cobertas:0,puladas:0,pendentes:0,itens});
+}
+function textoResumoFicha(ficha){
+ const r=resumoAdaptativoFicha(ficha);return r.realizadas+'/'+r.previstas+' séries'+(r.puladas?' · '+r.puladas+' puladas':'');
+}
 function prepararSessoes(){
  const hoje=dataLocal();let alterado=false;
  for(const dia of dados)for(const grupo of dia.grupos)for(const e of grupo.ex){
@@ -179,6 +210,7 @@ function prepararSessoes(){
   if(e.sessaoData!==hoje){
    for(const s of e.sets){if(s.ok){s.ok=false;alterado=true}}
    for(const rec of Object.values(e.registrosOpcoes||{}))for(const s of rec.sets||[]){if(s.ok){s.ok=false;alterado=true}}
+   delete e.adaptacaoSessao;
    selecionarPrincipalNovaSessao(e);
    e.sessaoData=hoje;alterado=true;
   }
@@ -576,6 +608,7 @@ function renderEx(e,di,gi,ei){
  e.sets=e.sets.slice(0,e.series);
  const d=document.createElement('details');d.className='exercise';
  const finalizadas=e.sets.filter(s=>s.ok).length;
+ const adaptacao=resumoAdaptativoExercicio(e);
  d.innerHTML=`
   <summary class="ex-summary"><span class="ex-title">${esc(opcoes[ativa].nome)}<span class="ex-caption">${esc(e.series)} séries · ${esc(e.reps)} repetições</span></span><span class="ex-indicator">${finalizadas}/${e.series}</span><span class="caret">⌄</span></summary>
   <div class="ex-inner">
@@ -611,6 +644,16 @@ function renderEx(e,di,gi,ei){
   <div class="series-title"><b>Minhas séries</b><span>Toque em S1 para concluir</span></div>
   <div class="series-head"><span>Série</span><span>Carga (kg)</span><span>Reps</span><span title="Repetições em reserva">RIR</span></div>
   ${e.sets.map((s,i)=>`<div class="series" data-s="${i}"><button type="button" class="${s.ok?'done':'alt'} concluir" aria-pressed="${s.ok}" aria-label="${s.ok?'Desmarcar':'Concluir'} série ${i+1}">${s.ok?'✓ S'+(i+1):'S'+(i+1)}</button><input class="kg" type="number" step="0.5" placeholder="kg" aria-label="Carga da série ${i+1} em kg" value="${esc(s.kg)}"><input class="rp" type="number" placeholder="reps" aria-label="Repetições da série ${i+1}" value="${esc(s.reps)}"><select class="mt3-rir" aria-label="RIR da série ${i+1}" title="Repetições em reserva"><option value="" ${s.rir==null||s.rir===''?'selected':''}></option>${[0,1,2,3,4,5].map(n=>`<option value="${n}" ${s.rir!==null&&s.rir!==''&&Number(s.rir)===n?'selected':''}>${n===5?'5+':n}</option>`).join('')}</select></div>`).join('')}
+  <details class="adaptacao-exercicio">
+   <summary>Adaptar exercício · <span class="adapt-prioridade">${esc(rotuloPrioridade(e))}</span></summary>
+   <div class="adapt-body">
+    <label>Prioridade<select class="adapt-prioridade-select">${[['livre','Sem prioridade'],['essencial','Essencial'],['complementar','Complementar'],['opcional','Opcional']].map(([v,n])=>`<option value="${v}" ${prioridadeExercicio(e)===v?'selected':''}>${n}</option>`).join('')}</select></label>
+    <label>Motivo (opcional)<select class="adapt-motivo"><option value="Sem motivo informado"></option><option>Dor ou desconforto</option><option>Falta de tempo</option><option>Aparelho ocupado</option><option>Fadiga / recuperação</option><option>Outra escolha</option></select></label>
+    <div class="adapt-lista"></div>
+    <div class="adapt-actions"><button type="button" class="adapt-pular alt">Pular restantes</button><button type="button" class="adapt-repor alt">Desfazer puladas</button></div>
+    <small class="adapt-resumo" aria-live="polite"></small>
+   </div>
+  </details>
   <div class="timerbox" data-timer="${id}" data-desc="${tempoDescanso.series}" data-troca="${tempoDescanso.troca}">
    <div class="timearea"><div class="small modo-descanso-label">Entre séries</div><div class="clock">${T.id===id?fmt(T.rest):fmt(tempoDescanso.series)}</div></div>
    <button class="start">▶ Iniciar</button><button class="reset" title="Zerar descanso" aria-label="Zerar descanso">↺</button>
@@ -758,10 +801,15 @@ function renderEx(e,di,gi,ei){
   r.querySelector('.rp').oninput=x=>{s.reps=x.target.value;salvar()};
   r.querySelector('.mt3-rir').onchange=x=>{s.rir=x.target.value===''?null:Number(x.target.value);salvar()};
   botao.onclick=()=>{
-   const anterior=!!s.ok,anteriorNoDisco=localStorage.getItem(KEY);
+   const anterior=!!s.ok,anteriorNoDisco=localStorage.getItem(KEY),adaptAntes=e.adaptacaoSessao;
    s.ok=!anterior;
+   if(s.ok&&Object.prototype.hasOwnProperty.call(puladasDaSessao(e),String(i))){
+    const novas={...puladasDaSessao(e)};delete novas[String(i)];
+    e.adaptacaoSessao={data:dataLocal(),puladas:novas};
+   }
    try{salvar()}catch(err){
     s.ok=anterior;
+    if(adaptAntes===undefined)delete e.adaptacaoSessao;else e.adaptacaoSessao=adaptAntes;
     try{if(anteriorNoDisco!==null)localStorage.setItem(KEY,anteriorNoDisco)}
     catch(e){console.error('Falha no rollback da série',e)}
     alert('Não foi possível registrar esta série. O valor anterior foi recuperado quando possível: '+err.message);
@@ -773,16 +821,61 @@ function renderEx(e,di,gi,ei){
    botao.textContent=s.ok?'✓ S'+(i+1):'S'+(i+1);
    botao.setAttribute('aria-pressed',String(!!s.ok));
    botao.setAttribute('aria-label',(s.ok?'Desmarcar':'Concluir')+' série '+(i+1));
-   const count=d.querySelector('.ex-indicator');
-   if(count)count.textContent=e.sets.filter(x=>x.ok).length+'/'+e.series;
-   const day=document.querySelector('#app .day-counter'),dia=dados[vistaTreino];
-   if(day&&dia){
-    const feitas=dia.grupos.reduce((n,g)=>n+g.ex.reduce((total,ex)=>total+(ex.sets||[]).filter(x=>x.ok).length,0),0);
-    const previstas=dia.grupos.reduce((n,g)=>n+g.ex.reduce((total,ex)=>total+(Number(ex.series)||0),0),0);
-    day.textContent=feitas+'/'+previstas+' séries';
-   }
+   atualizarAdaptacao();
   };
  });
+ // Ações de sessão: não alteram carga, repetições, número planejado nem mídias.
+ function gravarAdaptacao(novas){
+  const antes=e.adaptacaoSessao,noDisco=localStorage.getItem(KEY);
+  e.adaptacaoSessao={data:dataLocal(),puladas:novas};
+  try{salvar()}catch(err){
+   if(antes===undefined)delete e.adaptacaoSessao;else e.adaptacaoSessao=antes;
+   try{if(noDisco!==null)localStorage.setItem(KEY,noDisco)}catch(e){console.error(e)}
+   alert('Não foi possível registrar a adaptação: '+err.message);return;
+  }
+  atualizarAdaptacao();
+ }
+ function atualizarAdaptacao(){
+  const r=resumoAdaptativoExercicio(e),puladas=new Map(r.puladas.map(x=>[x.numero-1,x.motivo]));
+  const feitas=new Set(r.indicesFeitos);
+  const count=q('.ex-indicator');count.textContent=r.realizadas+'/'+r.previstas+(r.puladas.length?' · '+r.puladas.length+' pul.':'');
+  const day=document.querySelector('#app .day-counter');if(day&&dados[di])day.textContent=textoResumoFicha(dados[di]);
+  q('.adapt-prioridade').textContent=rotuloPrioridade(e);
+  const lista=q('.adapt-lista');lista.replaceChildren();
+  for(let i=0;i<r.previstas;i++){
+   const row=document.createElement('div');row.className='adapt-row';
+   const label=document.createElement('span');label.textContent='S'+(i+1)+(feitas.has(i)?' · Realizada':puladas.has(i)?' · '+puladas.get(i):'');row.appendChild(label);
+   const bot=document.createElement('button');bot.type='button';bot.className='alt';
+   bot.textContent=feitas.has(i)?'✓':puladas.has(i)?'Desfazer':'Pular';
+   bot.disabled=feitas.has(i);bot.onclick=()=>{
+    const next={...puladasDaSessao(e)};
+    if(puladas.has(i))delete next[String(i)];else next[String(i)]=q('.adapt-motivo').value;
+    gravarAdaptacao(next);
+   };
+   row.appendChild(bot);lista.appendChild(row);
+  }
+  q('.adapt-pular').disabled=r.pendentes===0;q('.adapt-repor').disabled=!r.puladas.length;
+  q('.adapt-resumo').textContent=r.realizadas+' realizadas · '+r.puladas.length+' puladas · '+r.pendentes+' pendentes';
+  d.querySelectorAll('.series').forEach(row=>{
+   const i=Number(row.dataset.s),p=puladas.has(i);
+   row.classList.toggle('serie-pulada',p);
+   const b=row.querySelector('.concluir'),set=e.sets[i];
+   if(!set.ok){b.textContent=p?'– S'+(i+1):'S'+(i+1);b.title=p?'Série pulada. Toque se decidir executá-la.':''}
+  });
+ }
+ q('.adapt-prioridade-select').onchange=ev=>{
+  const antes=e.prioridadeTreino;e.prioridadeTreino=ev.target.value;
+  try{salvar()}catch(err){if(antes===undefined)delete e.prioridadeTreino;else e.prioridadeTreino=antes;ev.target.value=prioridadeExercicio(e);alert(err.message);return}
+  atualizarAdaptacao();
+ };
+ q('.adapt-pular').onclick=()=>{
+  const r=resumoAdaptativoExercicio(e),next={...puladasDaSessao(e)};
+  const feitas=new Set(r.indicesFeitos);
+  for(let i=0;i<r.previstas;i++)if(!feitas.has(i)&&!Object.prototype.hasOwnProperty.call(next,String(i)))next[String(i)]=q('.adapt-motivo').value;
+  gravarAdaptacao(next);
+ };
+ q('.adapt-repor').onclick=()=>gravarAdaptacao({});
+ atualizarAdaptacao();
  q('.start').onclick=()=>{const x=q('.timerbox'),tipo=T.id===id&&T.tipo==='troca'?'troca':'series';const seg=+(tipo==='troca'?x.dataset.troca:x.dataset.desc)||0;if(T.id!==id||T.rest<=0)iniciar(id,seg,tipo);else pausa()};q('.reset').onclick=()=>{if(T.id===id)zerar();else renderRelogios()};
  const anatomiaId=idMidiaOpcao('anatomia',id,ativa);
  const anatPreview=q('.anatomiapreview'),anatPlaceholder=q('.anatomiaplaceholder'),anatBot=q('.anatomiabotoes'),anatAviso=q('.anatomiaaviso');
@@ -988,7 +1081,7 @@ async function deslocarMidias(di, inicioGrupo, indiceExcluido){
 // Biblioteca independente do dia: permite deslocar um músculo sem perder sua ficha.
 function lerBiblioteca(){try{return JSON.parse(localStorage.getItem(LIBKEY))||{}}catch{return {}}}
 function salvarBiblioteca(b){localStorage.setItem(LIBKEY,JSON.stringify(b))}
-function cloneGrupo(g){const copia=JSON.parse(JSON.stringify(g));copia.aberto=true;copia.ex=(copia.ex||[]).map(e=>{e.sets=(e.sets||[]).map(set=>({...set,ok:false}));e.sessaoData=dataLocal();return e});return copia}
+function cloneGrupo(g){const copia=JSON.parse(JSON.stringify(g));copia.aberto=true;copia.ex=(copia.ex||[]).map(e=>{e.sets=(e.sets||[]).map(set=>({...set,ok:false}));for(const rec of Object.values(e.registrosOpcoes||{}))for(const set of rec.sets||[])set.ok=false;delete e.adaptacaoSessao;e.sessaoData=dataLocal();return e});return copia}
 function chaveMidiaGrupo(nome,tipo,ei){return 'biblioteca-'+tipo+'-'+encodeURIComponent(nomeGrupo(nome))+'-'+ei}
 async function guardarModelo(g,di,gi){
  const b=lerBiblioteca(),ch=nomeGrupo(g.nome);
@@ -1210,7 +1303,7 @@ function duplicarFicha(indice){
  for(const g of copia.grupos||[]){
   g.aberto=false;
   for(const e of g.ex||[]){
-   e.aberto=false;e.sessaoData=dataLocal();
+   e.aberto=false;e.sessaoData=dataLocal();delete e.adaptacaoSessao;
    for(const serie of e.sets||[])serie.ok=false;
    for(const rec of Object.values(e.registrosOpcoes||{}))for(const serie of rec.sets||[])serie.ok=false;
   }
@@ -1361,7 +1454,7 @@ function render(){
  const titulo=document.createElement('div');titulo.className='day-heading';
  const feitas=dia.grupos.reduce((n,g)=>n+g.ex.reduce((sum,e)=>sum+e.sets.filter(s=>s.ok).length,0),0);
  const previstas=dia.grupos.reduce((n,g)=>n+g.ex.reduce((sum,e)=>sum+e.series,0),0);
- titulo.innerHTML=`<div><h2>${esc(rotuloTreino(vistaTreino))}${dia.pausada?' · Pausada':''}</h2><p>${dia.nomePersonalizado?esc(dia.nomePersonalizado)+' · ':''}${esc(dia.grupos.map(g=>g.nome).join(' · ')||'Sem grupos cadastrados')}</p></div><span class="day-counter">${feitas}/${previstas} séries</span>`;
+ titulo.innerHTML=`<div><h2>${esc(rotuloTreino(vistaTreino))}${dia.pausada?' · Pausada':''}</h2><p>${dia.nomePersonalizado?esc(dia.nomePersonalizado)+' · ':''}${esc(dia.grupos.map(g=>g.nome).join(' · ')||'Sem grupos cadastrados')}</p></div><span class="day-counter">${esc(textoResumoFicha(dia))}</span>`;
  app.appendChild(titulo);
  const c=document.createElement('section');c.className='card';
  dia.grupos.forEach((g,gi)=>{
