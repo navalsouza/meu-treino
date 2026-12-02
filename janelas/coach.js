@@ -82,7 +82,9 @@
   for(const [uid,key] of Object.entries(active)){
    const prev=history.find(h=>h.key===key&&h.fichaUid===uid);
    if(!prev||prev.finishedAt||prev.date!==today){
-    if(prev&&!prev.finishedAt){prev.finishedAt=prev.updatedAt||stamp();changed=true}
+    if(prev&&!prev.finishedAt){prev.finishedAt=prev.updatedAt||stamp();
+     if(prev.adaptacao)prev.resultadoSessao=prev.adaptacao.realizadas===0?'sem_execucao':prev.adaptacao.cobertas>=prev.adaptacao.previstas?'completa':'parcial';
+     changed=true}
     delete active[uid];changedActive=true;
    }
   }
@@ -107,22 +109,25 @@
       grupo:groupName(g.nome),sets});
     }
    }
+   const adaptacao=typeof resumoAdaptativoFicha==='function'?resumoAdaptativoFicha(f):null;
+   // O total de séries realizadas conta todas as opções. O cumprimento do plano
+   // conta posições distintas, evitando contar duas alternativas como duas metas.
    let key=active[f.uid],found=key?history.findIndex(h=>h.key===key&&h.date===today&&!h.finishedAt):-1;
    if(found<0&&key){delete active[f.uid];changedActive=true;key=null}
-   if(!exercises.length&&found<0)continue;
+   if(!exercises.length&&!adaptacao?.puladas&&found<0)continue;
    if(found<0){
     const sessionId=novoIdSessao();
     key=today+'|'+f.uid+'|'+sessionId;
     active[f.uid]=key;changedActive=true;
     history.push({key,sessionId,date:today,startedAt:stamp(),
      fichaUid:f.uid,fichaNome:f.nomePersonalizado||f.dia||`Ficha ${fi+1}`,
-     exercises,updatedAt:stamp()});
+     exercises,adaptacao,updatedAt:stamp()});
     changed=true;
    }else{
     const old=history[found];
     const fichaNome=f.nomePersonalizado||f.dia||`Ficha ${fi+1}`;
-    if(JSON.stringify(old.exercises)!==JSON.stringify(exercises)||old.fichaNome!==fichaNome){
-     history[found]={...old,exercises,fichaNome,updatedAt:stamp()};
+    if(JSON.stringify(old.exercises)!==JSON.stringify(exercises)||old.fichaNome!==fichaNome||JSON.stringify(old.adaptacao??null)!==JSON.stringify(adaptacao)){
+     history[found]={...old,exercises,adaptacao,fichaNome,updatedAt:stamp()};
      changed=true;
     }
    }
@@ -146,9 +151,10 @@
   for(const key of [H,ACTIVE,PRIMARY])before[key]=localStorage.getItem(key);
   const active=getActive(),key=active[uid],hist=getHistory();
   const item=hist.find(h=>h.key===key&&!h.finishedAt);
-  const ficha=getCurrent().find(f=>f.uid===uid),flags=[],opcoesAntes=[];
+  const ficha=getCurrent().find(f=>f.uid===uid),flags=[],opcoesAntes=[],adaptacoesAntes=[];
   if(ficha){
    for(const grupo of ficha.grupos||[])for(const ex of grupo.ex||[]){
+    adaptacoesAntes.push([ex,ex.adaptacaoSessao]);
     if(Array.isArray(ex.ordemAbas)&&ex.ordemAbas.length){
      opcoesAntes.push([ex,Object.fromEntries(['sets','registrosOpcoes','carga','opcaoAtiva','ultimaOpcaoExecutada'].map(k=>[k,ex[k]]))]);
     }
@@ -160,12 +166,14 @@
   try{
    if(item){
     item.finishedAt=stamp();
+    if(item.adaptacao)item.resultadoSessao=item.adaptacao.realizadas===0?'sem_execucao':item.adaptacao.cobertas>=item.adaptacao.previstas?'completa':'parcial';
     total=(item.exercises||[]).reduce((n,e)=>n+(e.sets||[]).length,0);
     save(H,hist);
    }
    delete active[uid];save(ACTIVE,active);
    // Cargas e repetições continuam. Só a marcação de série concluída reinicia.
    for(const [set] of flags)set.ok=false;
+   for(const [ex] of adaptacoesAntes)delete ex.adaptacaoSessao;
    if(typeof selecionarPrincipalNovaSessao==='function'){
     for(const [ex] of opcoesAntes)selecionarPrincipalNovaSessao(ex);
    }
@@ -175,6 +183,7 @@
    return total;
   }catch(err){
    for(const [set,ok] of flags)set.ok=ok;
+   for(const [ex,adapt] of adaptacoesAntes){if(adapt===undefined)delete ex.adaptacaoSessao;else ex.adaptacaoSessao=adapt}
    for(const [ex,campos] of opcoesAntes){
     for(const [k,v] of Object.entries(campos)){if(v===undefined)delete ex[k];else ex[k]=v}
    }
@@ -487,9 +496,36 @@ function recoveryAdvice(r={},groups=[]){
  if(run==='leve')return 'Corrida leve registrada. Verifique como as pernas respondem antes de aumentar carga ou volume.';
  return 'Sem sinais relevantes de recuperação limitada nos registros informados. Continue observando desempenho, esforço e técnica.';
 }
+
+ function comparativoSessao(h){
+  const anterior=getHistory().filter(x=>x.fichaUid===h.fichaUid&&x.key!==h.key&&x.finishedAt&&String(x.startedAt||x.updatedAt||x.date)<String(h.startedAt||h.updatedAt||h.date)).sort((a,b)=>String(b.startedAt||b.updatedAt||b.date).localeCompare(String(a.startedAt||a.updatedAt||a.date)));
+  const linhas=[];
+  for(const e of h.exercises||[]){
+   const current=(e.sets||[]).filter(s=>s.kg>0&&s.reps>0);
+   if(!current.length)continue;
+   const previous=anterior.map(x=>(x.exercises||[]).find(z=>z.baseId===e.baseId&&z.opcao===e.opcao&&(z.sets||[]).some(s=>s.kg>0&&s.reps>0))).find(Boolean);
+   const now=Math.max(...current.map(s=>s.kg));
+   const prev=previous?Math.max(...previous.sets.filter(s=>s.kg>0&&s.reps>0).map(s=>s.kg)):null;
+   const change=prev>0?(now-prev)/prev*100:null;
+   linhas.push({nome:e.nome,now,prev,change});
+  }
+  return linhas;
+ }
+ function htmlAdaptacaoSessao(h){
+  const r=h.adaptacao;if(!r)return '';
+  const pct=r.previstas?Math.round(100*r.cobertas/r.previstas):0;
+  const title=h.finishedAt?(r.realizadas===0?'Sem execução':r.cobertas>=r.previstas?'Completa':'Parcial'):'Em andamento';
+  const detalhes=(r.itens||[]).filter(e=>e.puladas?.length||e.realizadas||e.pendentes).map(e=>{
+   const skips=e.puladas?.length?'<small>'+e.puladas.map(p=>'S'+p.numero+': '+esc(p.motivo)).join(' · ')+'</small>':'';
+   return '<div class="mt3-history-item"><b>'+esc(e.nome)+'</b> · '+e.realizadas+' realizadas de '+e.previstas+' previstas'+(e.puladas?.length?' · '+e.puladas.length+' puladas':'')+(e.pendentes?' · '+e.pendentes+(h.finishedAt?' não realizadas':' pendentes'):'')+' '+skips+'</div>';
+  }).join('');
+  const comps=comparativoSessao(h).map(e=>'<div class="mt3-history-item">'+esc(e.nome)+' · '+(e.prev===null?'Sem referência anterior':money(e.prev)+' → ') +money(e.now)+' kg'+(e.change===null?'':' · '+(e.change>0?'+':'')+e.change.toFixed(1).replace('.',',')+'%')+'</div>').join('');
+  return '<details class="mt3-subpanel"><summary>'+esc(title)+' · '+pct+'% das posições previstas realizadas</summary><p>'+r.realizadas+' séries realizadas · '+r.previstas+' previstas · '+r.puladas+' puladas · '+r.pendentes+(h.finishedAt?' não realizadas':' pendentes')+'</p>'+detalhes+(comps?'<h4>Maior carga: sessão anterior → atual</h4>'+comps+'<small>Comparação da mesma opção e exercício; não é uma estimativa de ganho muscular.</small>':'')+'</details>';
+ }
  function drawPanel(){
   const host=$('#mt3Body');if(!host)return;
   const weekly=allSets(7),monthly=allSets(28),records=getHistory().filter(h=>(h.exercises||[]).some(x=>x.sets.length));
+  const adaptiveRecords=getHistory().filter(h=>(h.exercises||[]).some(x=>x.sets.length)||h.adaptacao?.puladas);
   const byGroup={};
   for(const s of weekly)byGroup[s.grupo]=(byGroup[s.grupo]||0)+1;
   const rows=Object.entries(byGroup).sort((a,b)=>b[1]-a[1]).slice(0,14);
@@ -509,7 +545,7 @@ function recoveryAdvice(r={},groups=[]){
   const readiness=recoveryAdvice(recovery,currentGroupNames);
   const measures=read(M,[]);const lastMeasure=measures[measures.length-1];
   const todaySessions=records.filter(h=>h.date===hoje()).length;
-  const x=records.slice().sort((a,b)=>String(b.updatedAt||b.date).localeCompare(String(a.updatedAt||a.date))).slice(0,12);
+  const x=adaptiveRecords.slice().sort((a,b)=>String(b.updatedAt||b.date).localeCompare(String(a.updatedAt||a.date))).slice(0,12);
   const calDone=new Set(records.map(h=>h.date));
   const today=new Date();const days=[];
   for(let k=34;k>=0;k--){const d=new Date(today);d.setDate(today.getDate()-k);const str=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;days.push({date:str,label:String(d.getDate()),done:calDone.has(str)})}
@@ -546,12 +582,17 @@ function recoveryAdvice(r={},groups=[]){
     <label>Exercício<select id="mt3ChartSelect"></select></label>
     <small>Melhor carga registrada por dia (kg)</small><canvas id="mt3ChartLoad" class="mt3-chart" aria-label="Evolução da carga por sessão"></canvas>
     <small>Total de repetições registradas por dia</small><canvas id="mt3ChartReps" class="mt3-chart" aria-label="Evolução das repetições por sessão"></canvas>
+    <h3>Treino adaptativo · ficha exibida</h3>
+    ${typeof resumoAdaptativoFicha==='function'?(()=>{
+     const f=getCurrent()[typeof vistaTreino==='number'?vistaTreino:0],r=resumoAdaptativoFicha(f);
+     return '<div class="mt3-grid">'+[['Previstas',r.previstas],['Realizadas',r.realizadas],['Puladas',r.puladas],['Pendentes',r.pendentes]].map(([n,v])=>'<div class="mt3-metric"><span>'+n+'</span><strong>'+v+'</strong></div>').join('')+'</div><small>Você não precisa atingir 100%. As alternativas não duplicam o número de séries previstas.</small>';
+    })():''}
     <h3>Últimas sessões</h3>
     <div class="mt3-actions"><button type="button" id="mt3CloseSession">✓ Encerrar sessão da ficha exibida</button></div>
     <div class="mt3-history">${x.length?x.map(h=>{
       const done=h.exercises.reduce((a,e)=>a+e.sets.length,0);
       const time=h.startedAt?new Date(h.startedAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):'';
-      return `<div class="mt3-history-item">${esc(h.date)} ${esc(time)} · ${esc(h.fichaNome)} · <b>${done} séries</b> · ${h.exercises.length} exercícios · ${h.finishedAt?'Encerrada':'Em andamento'}</div>`
+      return `<div class="mt3-history-item">${esc(h.date)} ${esc(time)} · ${esc(h.fichaNome)} · <b>${done} séries</b> · ${h.exercises.length} exercícios · ${h.finishedAt?'Encerrada':'Em andamento'}${htmlAdaptacaoSessao(h)}</div>`
      }).join(''):'<p>Nenhuma sessão registrada ainda.</p>'}</div>
     <div class="mt3-actions"><button type="button" id="mt3CSV">↓ Exportar histórico CSV</button><button type="button" id="mt3HistoryJson">↓ Histórico JSON</button><button type="button" id="mt3HistoryCheck">✓ Conferir histórico</button><button type="button" id="mt3Snapshot">📦 Guardar versão dos registros</button><button type="button" id="mt3Validate">✓ Conferir backup JSON</button></div>
     <input type="file" id="mt3BackupInput" accept=".json,application/json" hidden>
@@ -602,7 +643,7 @@ function recoveryAdvice(r={},groups=[]){
    const uid=getCurrent()[typeof vistaTreino==='number'?vistaTreino:0]?.uid;
    if(!uid)return;
    if(!getActive()[uid]){status('Não há uma sessão desta ficha em andamento.');return}
-   if(!confirm('Encerrar esta sessão e arquivar as séries concluídas? As cargas e repetições permanecem preenchidas.'))return;
+   if(!confirm('Encerrar a sessão, inclusive se estiver parcial? As séries realizadas, puladas e não realizadas serão arquivadas. A ficha e as mídias permanecem intactas.'))return;
    try{const qty=encerrarSessaoDaFicha(uid);render();drawPanel();status('✓ Sessão encerrada com '+qty+' série(s).')}
    catch(err){status(err.message,true)}
   });
@@ -1128,7 +1169,12 @@ async function auditMediaLinks(){
   advance.onclick=function(event){
    try{
     const indice=typeof posicaoAtual==='function'?posicaoAtual():vistaTreino;
-    encerrarSessaoDaFicha(getCurrent()[indice]?.uid);
+    const f=getCurrent()[indice];
+    if(typeof resumoAdaptativoFicha==='function'){
+     const r=resumoAdaptativoFicha(f);
+     if(r.previstas>0&&r.cobertas<r.previstas&&!confirm('Encerrar '+(typeof rotuloTreino==='function'?rotuloTreino(indice):'treino')+' com '+r.realizadas+' séries realizadas, '+r.puladas+' puladas e '+r.pendentes+' pendentes? O treino parcial será registrado se houver séries realizadas ou puladas.'))return;
+    }
+    encerrarSessaoDaFicha(f?.uid);
    }catch(err){
     alert('Não foi possível encerrar a sessão com segurança: '+err.message+'; o avanço foi cancelado.');
     return;
