@@ -179,6 +179,7 @@ function prepararSessoes(){
   if(e.sessaoData!==hoje){
    for(const s of e.sets){if(s.ok){s.ok=false;alterado=true}}
    for(const rec of Object.values(e.registrosOpcoes||{}))for(const s of rec.sets||[]){if(s.ok){s.ok=false;alterado=true}}
+   selecionarPrincipalNovaSessao(e);
    e.sessaoData=hoje;alterado=true;
   }
  }
@@ -504,6 +505,28 @@ function opcoesExercicio(e){
  return [original,...(ALTERNATIVAS_TREINO[normalizarTexto(e.nome)]||ALTERNATIVAS_LEGADO[normalizarTexto(e.nome)]||[]).map(a=>({nome:a[0],equip:a[1],dica:a[2]})),...(Array.isArray(e.alternativasPersonalizadas)?e.alternativasPersonalizadas:[])];
 }
 function indiceOpcao(e,opcoes){return Math.max(0,Math.min(opcoes.length-1,Number(e.opcaoAtiva)||0))}
+// A ordem é uma preferência visual: o índice interno de cada opção NÃO muda.
+function ordemAbasExercicio(e,opcoes){
+ const ativa=indiceOpcao(e,opcoes);
+ const visiveis=[...new Set([0,...(Array.isArray(e.abasVisiveis)?e.abasVisiveis:[]),ativa])].filter(i=>Number.isInteger(i)&&i>=0&&i<opcoes.length);
+ const ordem=(Array.isArray(e.ordemAbas)?e.ordemAbas:[]).filter(i=>visiveis.includes(i));
+ return [...new Set([...ordem,...visiveis])];
+}
+// Executado apenas quando uma nova sessão começa, nunca ao trocar de aba durante um treino.
+// A lista persistida contém índices originais, e por isso funciona também antes das constantes de alternativas serem inicializadas.
+function selecionarPrincipalNovaSessao(e){
+ if(!Array.isArray(e.ordemAbas)||!e.ordemAbas.length)return false;
+ const principal=e.ordemAbas[0],antiga=Number(e.opcaoAtiva)||0;
+ if(!Number.isInteger(principal)||principal<0||principal===antiga||
+    (principal!==0&&!(Array.isArray(e.abasVisiveis)&&e.abasVisiveis.includes(principal))))return false;
+ e.registrosOpcoes={...(e.registrosOpcoes||{}),[String(antiga)]:{sets:JSON.parse(JSON.stringify(e.sets||[])),carga:e.carga??''}};
+ const nova=e.registrosOpcoes[String(principal)];
+ e.sets=nova?.sets?JSON.parse(JSON.stringify(nova.sets)):Array.from({length:e.series},()=>({kg:'',reps:'',ok:false}));
+ e.carga=nova?.carga??'';
+ e.opcaoAtiva=principal;
+ e.ultimaOpcaoExecutada=principal===0?e.nome:(e.nomeAbaPrincipal||e.ultimaOpcaoExecutada||'');
+ return true;
+}
 function idMidiaOpcao(tipo,id,indice){return indice?`${tipo}-alt-${id}-${indice}`:`${tipo}-${id}`}
 // A mídia original continua no identificador legado. Vídeos extras usam chaves independentes.
 function tokensVideosExtras(e,indice){
@@ -558,7 +581,7 @@ function renderEx(e,di,gi,ei){
   <div class="ex-inner">
   <div class="abas-win" aria-label="Abas de exercícios equivalentes">
     <div class="abas-win-scroll" role="tablist">
-      ${[...new Set([0,...(Array.isArray(e.abasVisiveis)?e.abasVisiveis:[]),ativa])].filter(i=>Number.isInteger(i)&&i>=0&&i<opcoes.length).map(i=>`<button type="button" class="aba-win ${i===ativa?'ativa':''}" data-alternativa="${i}" role="tab" aria-selected="${i===ativa}">${esc(opcoes[i].nome)}</button>`).join('')}
+      ${ordemAbasExercicio(e,opcoes).map((i,pos)=>`<button type="button" class="aba-win ${i===ativa?'ativa':''}" data-alternativa="${i}" role="tab" aria-selected="${i===ativa}" title="${esc((pos===0?'Principal: ':'')+opcoes[i].nome)}">${pos===0&&Array.isArray(e.ordemAbas)&&e.ordemAbas.length?'★ ':''}${esc(opcoes[i].nome)}</button>`).join('')}
       <button type="button" class="aba-win-add" aria-label="Adicionar aba de exercício equivalente" title="Nova alternativa">+</button>
     </div>
     <form class="aba-win-form" hidden>
@@ -597,7 +620,11 @@ function renderEx(e,di,gi,ei){
    <button type="button" class="desc-modo" data-modo="troca">Próx. exercício · ${fmt(tempoDescanso.troca)}</button>
   </div>
   <details class="exercise-extras"><summary>⚙ Editar exercício e mídias</summary><div class="extras-body">
-   <label><div class="small">Nome do exercício</div><input class="nome" value="${esc(e.nome)}"></label>
+   <details class="aba-win-order" ${ordemAbasExercicio(e,opcoes).length<2?'hidden':''}>
+     <summary>↔ Organizar abas e definir principal</summary>
+     <div class="aba-win-order-list"></div>
+   </details>
+   <label><div class="small">Nome do exercício original</div><input class="nome" value="${esc(e.nome)}"></label>
    <div class="grid">
     <label><div class="small">Séries</div><input class="seriesn" type="number" min="1" value="${e.series}"></label>
     <label><div class="small">Reps alvo</div><input class="repsalvo" value="${esc(e.reps)}"></label>
@@ -625,6 +652,54 @@ function renderEx(e,di,gi,ei){
    const indice=Number(bot.dataset.alternativa);
    if(indice!==ativa && ativarAlternativa(e,indice,opcoes)){e.aberto=true;render();}
   });
+  const organizador=q('.aba-win-order'),lista=q('.aba-win-order-list');
+  function desenharOrdemAbas(){
+   const ordem=ordemAbasExercicio(e,opcoes);
+   lista.replaceChildren();
+   for(const [pos,i] of ordem.entries()){
+    const linha=document.createElement('div');linha.className='aba-order-row';
+    const rotulo=document.createElement('span');
+    rotulo.textContent=opcoes[i].nome;
+    if(pos===0){const principal=document.createElement('small');principal.textContent='Principal';rotulo.appendChild(principal)}
+    const acoes=document.createElement('div');acoes.className='aba-order-actions';
+    function acao(texto,titulo,disabled,nova){
+     const bot=document.createElement('button');bot.type='button';bot.textContent=texto;bot.title=titulo;
+     bot.setAttribute('aria-label',titulo+' — '+opcoes[i].nome);bot.disabled=disabled;
+     bot.onclick=()=>gravarOrdem(nova);acoes.appendChild(bot);
+    }
+    const subir=ordem.slice(),descer=ordem.slice();
+    if(pos>0)[subir[pos-1],subir[pos]]=[subir[pos],subir[pos-1]];
+    if(pos<ordem.length-1)[descer[pos+1],descer[pos]]=[descer[pos],descer[pos+1]];
+    acao('↑','Mover para a esquerda',pos===0,subir);
+    acao('↓','Mover para a direita',pos===ordem.length-1,descer);
+    acao('★','Definir como principal',pos===0,[i,...ordem.filter(x=>x!==i)]);
+    linha.append(rotulo,acoes);lista.appendChild(linha);
+   }
+  }
+  function gravarOrdem(nova){
+   const anterior={ordemAbas:e.ordemAbas,nomeAbaPrincipal:e.nomeAbaPrincipal,abasVisiveis:e.abasVisiveis};
+   const anteriorDisco=localStorage.getItem(KEY);
+   // A lista guarda índices existentes, sem trocar registros, alternativas ou blobs de mídia.
+   e.ordemAbas=nova.slice();e.nomeAbaPrincipal=opcoes[nova[0]].nome;
+   e.abasVisiveis=[...new Set([...(Array.isArray(e.abasVisiveis)?e.abasVisiveis:[]),...nova.filter(i=>i!==0)])];
+   try{salvar()}catch(err){
+    for(const [k,v] of Object.entries(anterior)){if(v===undefined)delete e[k];else e[k]=v}
+    try{if(anteriorDisco!==null)localStorage.setItem(KEY,anteriorDisco)}catch(e){console.error('Não foi possível repor a ordem anterior',e)}
+    alert('Não foi possível salvar a ordem das abas: '+err.message);return;
+   }
+   const barra=painel.querySelector('.abas-win-scroll'),add=painel.querySelector('.aba-win-add');
+   for(const [pos,i] of nova.entries()){
+    const tab=barra.querySelector('[data-alternativa="'+i+'"]');
+    if(tab){
+     tab.textContent=(pos===0?'★ ':'')+opcoes[i].nome;
+     tab.title=(pos===0?'Principal: ':'')+opcoes[i].nome;
+     barra.insertBefore(tab,add);
+    }
+   }
+   barra.scrollLeft=0;
+   desenharOrdemAbas();
+  }
+  if(!organizador.hidden)desenharOrdemAbas();
   painel.querySelector('.aba-win-add').onclick=()=>{form.hidden=false;form.scrollIntoView({behavior:'smooth',block:'nearest'})};
   painel.querySelector('.aba-win-cancel').onclick=()=>{form.hidden=true;form.reset()};
   sugestao.onchange=()=>{const i=sugestao.value===''?-1:Number(sugestao.value);nome.value=i>=0?opcoes[i].nome:'';equip.value=i>=0?opcoes[i].equip:'';};
