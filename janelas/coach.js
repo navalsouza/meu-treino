@@ -146,9 +146,12 @@
   for(const key of [H,ACTIVE,PRIMARY])before[key]=localStorage.getItem(key);
   const active=getActive(),key=active[uid],hist=getHistory();
   const item=hist.find(h=>h.key===key&&!h.finishedAt);
-  const ficha=getCurrent().find(f=>f.uid===uid),flags=[];
+  const ficha=getCurrent().find(f=>f.uid===uid),flags=[],opcoesAntes=[];
   if(ficha){
    for(const grupo of ficha.grupos||[])for(const ex of grupo.ex||[]){
+    if(Array.isArray(ex.ordemAbas)&&ex.ordemAbas.length){
+     opcoesAntes.push([ex,Object.fromEntries(['sets','registrosOpcoes','carga','opcaoAtiva','ultimaOpcaoExecutada'].map(k=>[k,ex[k]]))]);
+    }
     for(const set of ex.sets||[])flags.push([set,!!set.ok]);
     for(const rec of Object.values(ex.registrosOpcoes||{}))for(const set of rec.sets||[])flags.push([set,!!set.ok]);
    }
@@ -163,12 +166,18 @@
    delete active[uid];save(ACTIVE,active);
    // Cargas e repetições continuam. Só a marcação de série concluída reinicia.
    for(const [set] of flags)set.ok=false;
+   if(typeof selecionarPrincipalNovaSessao==='function'){
+    for(const [ex] of opcoesAntes)selecionarPrincipalNovaSessao(ex);
+   }
    updating=true;
    try{salvar()}finally{updating=false}
    sinalizarMudancaDados();
    return total;
   }catch(err){
    for(const [set,ok] of flags)set.ok=ok;
+   for(const [ex,campos] of opcoesAntes){
+    for(const [k,v] of Object.entries(campos)){if(v===undefined)delete ex[k];else ex[k]=v}
+   }
    for(const [k,v] of Object.entries(before)){
     try{if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,v)}
     catch(rollbackErr){console.error('Falha na restauração de emergência',rollbackErr)}
