@@ -1,4 +1,4 @@
-const CACHE='meu-treino-pwa-janelas-v21-importacao-pesagens-20261203';
+const CACHE='meu-treino-pwa-janelas-v22-importacao-integrada-20261203';
 const ASSETS=['./','./index.html','./drive-sync.js','./coach.js','./diary.js','./run-import.js','./weights.js','./app.js','./styles.css','./backup-zip.js','./manifest.webmanifest','../icons/icon-192.png','../icons/icon-512.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('meu-treino-pwa-janelas-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
