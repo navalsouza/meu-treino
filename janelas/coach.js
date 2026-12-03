@@ -1,7 +1,7 @@
 (function meuTreinoCoach(){
  'use strict';
- const H='mt3_sessoes_v1',R='mt3_recuperacao_v1',P='mt3_fase_v1',M='mt3_medidas_v1',ACTIVE='mt3_sessoes_ativas_v1',DIARY='mt3_diario_v1';
- const KEYS=[H,R,P,M,ACTIVE,DIARY];
+ const H='mt3_sessoes_v1',R='mt3_recuperacao_v1',P='mt3_fase_v1',M='mt3_medidas_v1',ACTIVE='mt3_sessoes_ativas_v1',DIARY='mt3_diario_v1',WEIGHTS='mt3_pesagens_v1';
+ const KEYS=[H,R,P,M,ACTIVE,DIARY,WEIGHTS];
  const VERSION_DB='meu_treino_versoes_v1';
  const PRIMARY='treino_cascata_timer_v1';
  const $=(sel,root=document)=>root.querySelector(sel);
@@ -782,7 +782,7 @@ function validateHistory(){
 }
 function exportHistoryJson(){
  const obj={formato:'meu-treino-historico',versao:1,exportadoEm:stamp(),
-  sessoes:getHistory(),sessoesAtivas:getActive(),recuperacao:read(R,{}),fase:read(P,null),medidas:read(M,[]),diario:read(DIARY,[])};
+  sessoes:getHistory(),sessoesAtivas:getActive(),recuperacao:read(R,{}),fase:read(P,null),medidas:read(M,[]),diario:read(DIARY,[]),pesagens:read(WEIGHTS,[])};
  const url=URL.createObjectURL(new Blob([JSON.stringify(obj)],{type:'application/json'}));
  const a=document.createElement('a');a.href=url;a.download='historico-meu-treino-'+hoje()+'.json';
  document.body.appendChild(a);a.click();a.remove();
@@ -1046,7 +1046,7 @@ function exportHistoryJson(){
     const btn=document.createElement('button');btn.type='button';btn.textContent='Restaurar registros · '+new Date(item.id).toLocaleString('pt-BR');
     btn.style.cssText='display:block;margin:6px 0;font-size:11px';
     btn.onclick=async()=>{
-     if(!confirm('Restaurar histórico, recuperação, fase, medidas e diário quando presentes nesta versão? Fichas, fotos e vídeos não serão alterados.'))return;
+     if(!confirm('Restaurar histórico, recuperação, fase, medidas, diário e pesagens quando presentes nesta versão? Fichas, fotos e vídeos não serão alterados.'))return;
      try{
       await createVersion('Antes de restaurar registros');
       for(const k of KEYS){if(!Object.prototype.hasOwnProperty.call(item.data,k))continue;const val=item.data[k];if(val==null)localStorage.removeItem(k);else localStorage.setItem(k,val)}
