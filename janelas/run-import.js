@@ -17,7 +17,8 @@ function metrics(points){
  for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i];if(a.seg!==b.seg)continue;if(geo(a)&&geo(b)){d+=distance(a,b);hasD=true}if(finite(a.alt)&&finite(b.alt)){up+=Math.max(0,b.alt-a.alt);hasAlt=true}}
  return {km:hasD?d/1000:null,elevation:hasAlt?up:null,fcAvg:round(avg(a)),fcMax:max(a),cadence:round(avg(c)),power:round(avg(pow))};
 }
-function sample(points){const step=Math.max(1,Math.ceil(points.length/240));return points.filter((_,i)=>i%step===0||i===points.length-1).map(p=>{const out={};for(const k of ['t','lat','lon','hr','cadence','speed','dist','alt'])if(finite(p[k]))out[k]=round(p[k],k==='lat'||k==='lon'?5:2);return out})}
+function addDerivedSpeeds(points){for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i];if(a.seg!==b.seg||!finite(a.t)||!finite(b.t)||b.t<=a.t||finite(b.speed))continue;const d=finite(a.dist)&&finite(b.dist)&&b.dist>=a.dist?b.dist-a.dist:geo(a)&&geo(b)?distance(a,b):null;if(d!=null){const v=d/(b.t-a.t);if(v>=0&&v<=15)b.speed=v}}return points}
+function sample(points){addDerivedSpeeds(points);const step=Math.max(1,Math.ceil(points.length/240));return points.filter((_,i)=>i%step===0||i===points.length-1).map(p=>{const out={};for(const k of ['t','lat','lon','hr','cadence','speed','dist','alt'])if(finite(p[k]))out[k]=round(p[k],k==='lat'||k==='lon'?5:2);return out})}
 function clean(o){for(const [k,[lo,hi]] of Object.entries({km:[.001,1000],seconds:[1,604800],fcAvg:[20,260],fcMax:[20,260],cadence:[1,300],elevation:[0,50000],kcal:[0,50000],vo2:[1,100],stride:[.1,5],contact:[1,2000],oscillation:[.1,100],power:[0,3000]})){if(!finite(o[k])||o[k]<lo||o[k]>hi)delete o[k];}
  if(o.fcAvg>o.fcMax)delete o.fcMax;
  for(const k of ['seconds','fcAvg','fcMax','cadence','kcal'])if(finite(o[k]))o[k]=round(o[k]);for(const k of ['km','stride'])if(finite(o[k]))o[k]=round(o[k],3);for(const k of ['elevation','vo2','oscillation','contact','power'])if(finite(o[k]))o[k]=round(o[k],1);
@@ -31,7 +32,7 @@ function fit(buf){
  const end=header+v.getUint32(4,true);if(end+2!==u.length)throw Error('FIT incompleto, concatenado ou inválido.');
  if(header===14&&v.getUint16(12,true)!==0&&crc(u.slice(0,12))!==v.getUint16(12,true))throw Error('CRC do cabeçalho FIT inválido.');
  if(crc(u)!==0)throw Error('CRC do arquivo FIT inválido.');
- let p=header,lastTime=null;const defs=new Map(),sessions=[],points=[],laps=[],sports=[];
+ let p=header,lastTime=null;const defs=new Map(),sessions=[],points=[],laps=[],sports=[],met=[],zones=[];
  function need(n){if(p+n>end)throw Error('FIT truncado.')}
  function read(f,little){
   const start=p;need(f.size);p+=f.size;const t=f.type&31;let n=null;
@@ -57,11 +58,17 @@ function fit(buf){
   const def=defs.get(id);if(!def)throw Error('Definição FIT ausente.');
   const m={types:{}};let compressedTime=null;
   if(compressed){if(lastTime==null)throw Error('Timestamp comprimido FIT sem referência.');compressedTime=lastTime-(lastTime%32)+(h&31);if(compressedTime<lastTime)compressedTime+=32}
-  for(const f of def.fields){if(compressed&&f.n===253){m[253]=compressedTime;continue}m[f.n]=read(f,def.little);m.types[f.n]=f.type&31}
+  for(const f of def.fields){if(compressed&&f.n===253){m[253]=compressedTime;continue}
+   const t=f.type&31,element=(t===0||t===1||t===2)?1:(t===3||t===4)?2:(t===5||t===6||t===8)?4:0;
+   if((def.global===216&&(f.n===2||f.n===6)||def.global===18&&f.n===65)&&element&&f.size%element===0){m[f.n]=Array.from({length:f.size/element},()=>read({...f,size:element},def.little));}
+   else m[f.n]=read(f,def.little);m.types[f.n]=t;
+  }
   if(compressed)m[253]=compressedTime;
   for(const n of def.dev){need(n);p+=n}
   if(m[253]!=null)lastTime=m[253];
   if(def.global===18)sessions.push(m);
+  if(def.global===229&&(m[5]===1||m[5]==null)&&m[2]!=null)met.push(scaled(m,2,10));
+  if(def.global===216&&m[0]===18&&Array.isArray(m[2]))zones.push({seconds:m[2].map(n=>n==null?null:n/(m.types[2]===8?1:1000)),bounds:Array.isArray(m[6])?m[6]:[]});
   if(def.global===12&&m[0]!=null)sports.push(m[0]);
   if(def.global===19)laps.push({km:scaled(m,9,100)/1000,seconds:scaled(m,8,1000),hr:m[15]});
   if(def.global===20)points.push({t:m[253]!=null?(m[253]+epoch):null,lat:m[0]!=null?m[0]*180/2147483648:null,lon:m[1]!=null?m[1]*180/2147483648:null,hr:m[3],cadence:cad(m,4,53),dist:scaled(m,5,100),speed:first(scaled(m,73,1000),scaled(m,6,1000)),alt:first(scaled(m,78,5,500),scaled(m,2,5,500)),power:m[7],seg:0});
@@ -71,7 +78,8 @@ function fit(buf){
  const start=s[2]!=null?s[2]+epoch:points.find(p=>finite(p.t))?.t;if(!finite(start))throw Error('Data da corrida não encontrada no FIT.');
  const last=points.filter(p=>finite(p.t)).at(-1)?.t,dist=points.filter(p=>positive(p.dist)).at(-1)?.dist;
  const calc=metrics(points);
- const result={...stamp(start*1000),format:'FIT',surface:({1:'esteira',2:'rua',3:'trilha',4:'pista'})[s[6]]||'',km:first(positive(scaled(s,9,100))?scaled(s,9,100)/1000:null,dist?dist/1000:null,calc.km),seconds:first(scaled(s,8,1000),scaled(s,7,1000),finite(last)?last-start:null),elapsed:scaled(s,7,1000),fcAvg:first(s[16],calc.fcAvg),fcMax:first(s[17],calc.fcMax),cadence:first(cad(s,18,92),calc.cadence),elevation:first(s[22],calc.elevation),kcal:s[11],power:first(s[20],calc.power),stride:scaled(s,134,10000),contact:scaled(s,91,10),oscillation:scaled(s,89,100),samples:sample(points.map(p=>({...p,t:finite(p.t)?p.t-start:null}))),laps:laps.filter(l=>positive(l.km)&&positive(l.seconds)).slice(0,1000),timeBasis:s[8]!=null?'Tempo ativo do arquivo':'Tempo disponível no arquivo'};
+ const hrZones=zones.at(-1)||(Array.isArray(s[65])?{seconds:s[65].map(n=>n==null?null:n/(s.types[65]===8?1:1000)),bounds:[]}:null);
+ const result={...stamp(start*1000),format:'FIT',surface:({1:'esteira',2:'rua',3:'trilha',4:'pista'})[s[6]]||'',km:first(positive(scaled(s,9,100))?scaled(s,9,100)/1000:null,dist?dist/1000:null,calc.km),seconds:first(scaled(s,8,1000),scaled(s,7,1000),finite(last)?last-start:null),elapsed:scaled(s,7,1000),fcAvg:first(s[16],calc.fcAvg),fcMax:first(s[17],calc.fcMax),cadence:first(cad(s,18,92),calc.cadence),elevation:first(s[22],calc.elevation),kcal:s[11],vo2:met.at(-1),hrZones,power:first(s[20],calc.power),stride:scaled(s,134,10000),contact:scaled(s,91,10),oscillation:scaled(s,89,100),samples:sample(points.map(p=>({...p,t:finite(p.t)?p.t-start:null}))),laps:laps.filter(l=>positive(l.km)&&positive(l.seconds)).slice(0,1000),timeBasis:s[8]!=null?'Tempo ativo do arquivo':'Tempo disponível no arquivo'};
  return clean(result);
 }
 function nodes(root,name){return Array.from(root.getElementsByTagNameNS('*',name))}
