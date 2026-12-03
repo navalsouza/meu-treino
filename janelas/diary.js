@@ -92,13 +92,20 @@
   return [['Velocidade média',e.speed,'km/h'],['FC média',e.fcAvg,'bpm'],['FC máxima',e.fcMax,'bpm'],['Cadência',e.cadence,'passos/min'],['Elevação acumulada',e.elevation,'m'],['Calorias',e.kcal,'kcal'],['VO₂ máx.',e.vo2,'ml/kg/min'],['Comprimento da passada',e.stride,'m'],['Contato com solo',e.contact,'ms'],['Oscilação vertical',e.oscillation,'cm'],['Potência média',e.power,'W']].filter(x=>x[1]!=null).map(([l,n,u])=>'<span>'+l+': <b>'+fmt(n)+' '+u+'</b></span>').join('');
  }
  let editing=null;
+ function importedDetails(e){
+ const x=e.importData;if(!x)return '';
+ const points=Array.isArray(x.samples)?x.samples:[],fmtNum=n=>Number(n).toFixed(1).replace('.',',');
+ function chart(key,title,unit,transform=n=>n){const a=points.filter(p=>Number.isFinite(p[key])&&Number.isFinite(p.t)).map(p=>[p.t,transform(p[key])]).filter(p=>Number.isFinite(p[1]));if(a.length<2)return '';const lo=Math.min(...a.map(p=>p[1])),hi=Math.max(...a.map(p=>p[1])),end=Math.max(1,...a.map(p=>p[0]));const line=a.map(p=>(10+280*p[0]/end).toFixed(1)+','+(90-75*(p[1]-lo)/Math.max(0.01,hi-lo)).toFixed(1)).join(' ');return '<div class="diary-chart"><b>'+title+'</b><svg viewBox="0 0 300 100" role="img" aria-label="'+title+'"><polyline fill="none" stroke="#8bb8f5" stroke-width="2" points="'+line+'"/></svg><small>'+fmtNum(lo)+'–'+fmtNum(hi)+' '+unit+' · amostras do arquivo</small></div>'}
+ const geo=points.filter(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lon));let route='';if(geo.length>1){const minX=Math.min(...geo.map(p=>p.lon)),maxX=Math.max(...geo.map(p=>p.lon)),minY=Math.min(...geo.map(p=>p.lat)),maxY=Math.max(...geo.map(p=>p.lat)),cos=Math.max(.01,Math.cos((minY+maxY)/2*Math.PI/180)),span=Math.max((maxX-minX)*cos,maxY-minY,.000001);const pts=geo.map(p=>(10+180*(p.lon-minX)*cos/span).toFixed(2)+','+(190-180*(p.lat-minY)/span).toFixed(2)).join(' ');route='<div class="diary-chart"><b>Percurso aproximado (sem mapa externo)</b><svg viewBox="0 0 200 200" role="img" aria-label="Traçado GPS"><polyline fill="none" stroke="#8bb8f5" stroke-width="2" points="'+pts+'"/></svg></div>'}
+ const laps=(x.laps||[]).filter(l=>l.km>0&&l.seconds>0);return '<details class="diary-extra"><summary>Dados importados · '+esc(x.format)+' </summary><small>'+esc(x.filename)+' · '+esc(x.timeBasis||'')+'</small>'+chart('hr','Frequência cardíaca','bpm')+chart('cadence','Cadência','passos/min')+chart('speed','Velocidade','km/h',n=>n*3.6)+route+(laps.length?'<h4>Voltas do arquivo</h4>'+laps.map((l,i)=>'<div class="diary-lap">'+(i+1)+' · '+fmt(l.km)+' km · '+timeFmt(l.seconds)+' · '+paceFmt(l.seconds/l.km)+'</div>').join(''):'')+'</details>';
+ }
  function mount(){
   if($('#mtDiary'))return;
   const app=$('#app');if(!app)return;
   const p=document.createElement('details');p.id='mtDiary';p.className='diary-wrap';
   p.innerHTML='<summary>📓 Diário de treinos e corridas</summary><div class="diary-body">'+
    '<div class="diary-top"><button type="button" id="diaryNew">+ Registrar atividade</button><button type="button" id="diaryCsv" class="alt">Exportar diário CSV</button></div>'+
-   '<form id="diaryForm" hidden><h3 id="diaryFormTitle">Novo registro</h3><div class="diary-grid"><label>Data<input type="date" id="diaryDate" required></label><label>Horário (opcional)<input type="time" id="diaryAt"></label></div>'+
+   '<div class="diary-top"><button type="button" id="diaryImport">Importar corrida do relógio</button><input id="diaryFiles" type="file" accept=".fit,.tcx,.gpx" multiple hidden></div><div id="diaryImportPreview" hidden></div><form id="diaryForm" hidden><h3 id="diaryFormTitle">Novo registro</h3><div class="diary-grid"><label>Data<input type="date" id="diaryDate" required></label><label>Horário (opcional)<input type="time" id="diaryAt"></label></div>'+
    selectHTML('diaryType','Tipo',[['musculacao','Musculação'],['corrida','Corrida']])+
    '<div id="diaryStrength"><label>Ficha (opcional)<select id="diaryFicha"></select></label>'+metric('diarySeries','Séries realizadas (se lembrar)',0,500)+'</div>'+
    '<div id="diaryRunning" hidden><div class="diary-grid">'+metric('diaryKm','Distância (km)',0.001,1000,'0.001')+selectHTML('diarySurface','Local',surfaces)+'</div></div>'+
@@ -148,7 +155,7 @@
     const name=e.type==='corrida'?'Corrida':'Musculação';
     const line=e.auto?[e.fichaNome,e.series+' séries registradas',e.finishedAt?'Encerrada':'Em andamento'].filter(Boolean).join(' · '):metricLine(e);
     card.innerHTML='<summary><b>'+dateLabel(e.date)+(e.at?' · '+esc(e.at):'')+' — '+name+'</b><small>'+esc(e.auto?'Automático · '+line:'Manual'+(line?' · '+line:''))+'</small></summary>'+
-     '<div class="diary-entry-body">'+(e.type==='corrida'?'<div class="diary-metrics">'+runDetails(e)+'</div>':'')+(e.notes?'<div class="diary-notes">'+esc(e.notes)+'</div>':'')+(e.auto?'<small>Registro automático: consulte Evolução e treino inteligente para detalhes das séries.</small>':'<div class="diary-top"><button type="button" class="alt diary-edit">Editar</button><button type="button" class="alt diary-delete">Excluir anotação</button></div>')+'</div>';
+     '<div class="diary-entry-body">'+(e.type==='corrida'?'<div class="diary-metrics">'+runDetails(e)+'</div>':'')+(e.type==='corrida'?importedDetails(e):'')+(e.notes?'<div class="diary-notes">'+esc(e.notes)+'</div>':'')+(e.auto?'<small>Registro automático: consulte Evolução e treino inteligente para detalhes das séries.</small>':'<div class="diary-top"><button type="button" class="alt diary-edit">Editar</button><button type="button" class="alt diary-delete">Excluir anotação</button></div>')+'</div>';
     if(!e.auto){
      $('.diary-edit',card).onclick=()=>{showForm(e);form.scrollIntoView({block:'nearest'})};
      $('.diary-delete',card).onclick=()=>{
@@ -160,6 +167,48 @@
     host.appendChild(card);
    }
   }
+  let importBusy=false;
+  $('#diaryImport').onclick=()=>$('#diaryFiles').click();
+  $('#diaryFiles').onchange=async ev=>{
+   if(importBusy)return;
+   const files=Array.from(ev.target.files||[]);ev.target.value='';if(!files.length)return;
+   importBusy=true;$('#diaryImport').disabled=true;const box=$('#diaryImportPreview');box.hidden=false;box.replaceChildren();
+   const staged=[],errors=[],known=new Set();try{
+    for(const e of getDiary())if(e.importData?.hash)known.add(e.importData.hash);
+    for(const file of files){
+     notify('Lendo '+file.name+'...');
+     try{
+      const x=await window.MeuTreinoImport.parse(file);
+      if(known.has(x.hash)){errors.push(file.name+': já importado');continue}
+      const entry=normalizeEntry({...x,type:'corrida',duration:x.seconds?timeFmt(x.seconds):'',source:'relogio',notes:''},null);
+      entry.importData={hash:x.hash,filename:x.filename,format:x.format,samples:x.samples,laps:x.laps,timeBasis:x.timeBasis,startMs:x.startMs,elapsed:x.elapsed};
+      known.add(x.hash);staged.push(entry);
+     }catch(err){errors.push(file.name+': '+err.message)}
+    }
+    const msg=document.createElement('p');msg.textContent=staged.length+' corrida(s) pronta(s) para conferir. '+(errors.length?errors.join(' | '):'');box.appendChild(msg);
+    for(const entry of staged){
+     const line=document.createElement('label');line.className='diary-import-row';
+     const cb=document.createElement('input');cb.type='checkbox';cb.checked=true;
+     const desc=document.createElement('span');desc.textContent=dateLabel(entry.date)+' '+entry.at+' · '+metricLine(entry)+' · '+(entry.fcAvg?entry.fcAvg+' bpm':'FC não informada');
+     line.append(cb,desc);box.appendChild(line);entry._selected=cb;
+    }
+    const save=document.createElement('button');save.type='button';save.textContent='Salvar corridas selecionadas';save.disabled=!staged.length;
+    save.onclick=()=>{
+     try{
+      const list=getDiary(),hashes=new Set(list.map(e=>e.importData?.hash)),selected=[];
+      for(const e of staged){
+       if(!e._selected.checked||hashes.has(e.importData.hash))continue;
+       const {_selected,...data}=e;
+       const close=[...list,...selected].some(x=>x.type==='corrida'&&x.date===data.date&&x.at===data.at&&x.km!=null&&data.km!=null&&Math.abs(x.km-data.km)<.05&&x.seconds!=null&&data.seconds!=null&&Math.abs(x.seconds-data.seconds)<10);
+       if(close&&!confirm('Já existe uma corrida semelhante em '+dateLabel(data.date)+' '+data.at+'. Importar mesmo assim?'))continue;
+       selected.push(data);hashes.add(data.importData.hash);
+      }
+      if(selected.length)saveDiary([...list,...selected]);box.hidden=true;box.replaceChildren();renderList();notify(selected.length+' corrida(s) importada(s). Você pode editar os campos.');
+     }catch(err){notify(err.message,true)}
+    };
+    box.appendChild(save);const cancel=document.createElement('button');cancel.type='button';cancel.className='alt';cancel.textContent='Cancelar';cancel.onclick=()=>{box.hidden=true;box.replaceChildren()};box.appendChild(cancel);notify('');
+   }catch(err){notify(err.message,true)}finally{importBusy=false;$('#diaryImport').disabled=false}
+  };
   $('#diaryNew').onclick=()=>showForm();$('#diaryCancel').onclick=()=>{form.hidden=true;editing=null;notify('')};
   $('#diaryType').onchange=toggleType;$('#diaryKm').oninput=preview;$('#diaryDuration').oninput=preview;
   $('#diaryFilter').onchange=renderList;$('#diaryFilterDate').onchange=renderList;
@@ -170,6 +219,7 @@
     if(editing&&!old)throw Error('Registro não encontrado. Reabra o diário.');
     const raw={date:v('Date'),at:v('At'),type:v('Type'),duration:v('Duration'),notes:v('Notes'),intensity:v('Intensity'),fichaUid:v('Ficha'),fichaNome:v('Ficha')?$('#diaryFicha').selectedOptions[0]?.textContent:'',series:v('Series'),surface:v('Surface'),source:v('Source'),km:v('Km'),fcAvg:v('FcAvg'),fcMax:v('FcMax'),cadence:v('Cadence'),elevation:v('Elevation'),kcal:v('Kcal'),vo2:v('Vo2'),stride:v('Stride'),contact:v('Contact'),oscillation:v('Oscillation'),power:v('Power')};
     const entry=normalizeEntry(raw,old);
+    if(entry.type==='corrida'&&old?.importData)entry.importData=old.importData;
     const similar=entries.some(x=>x.id!==entry.id&&x.date===entry.date&&x.type===entry.type&&x.at===entry.at&&x.notes===entry.notes&&x.seconds===entry.seconds&&x.km===entry.km&&x.fichaUid===entry.fichaUid&&x.series===entry.series);
     if(similar&&!confirm('Já existe um registro manual semelhante nesta data. Salvar mesmo assim?'))return;
     if(entry.type==='musculacao'&&!old&&getAuto().some(h=>h.date===entry.date&&(!entry.fichaUid||entry.fichaUid===h.fichaUid))&&!confirm('Já existe uma sessão automática nesta data. A anotação será separada e não duplicará as séries nos gráficos. Continuar?'))return;
