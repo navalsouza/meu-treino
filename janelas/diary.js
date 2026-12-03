@@ -84,6 +84,13 @@
   return all.map((f,i)=>({uid:f.uid,label:(typeof rotuloTreino==='function'?rotuloTreino(i):'Ficha '+(i+1))+' — '+(f.nomePersonalizado||(f.grupos||[]).map(g=>g.nome).join(', '))}));
  }
  function dateLabel(d){return d.slice(8,10)+'/'+d.slice(5,7)+'/'+d.slice(0,4)}
+ function comparisonHTML(e,entries){
+ if(e.type!=='corrida'||!(e.km>0&&e.seconds>0))return '';
+ const prev=entries.filter(x=>x.id!==e.id&&x.type==='corrida'&&x.km>0&&x.seconds>0&&x.surface&&x.surface===e.surface&&(x.date+'T'+(x.at||'00:00'))<(e.date+'T'+(e.at||'00:00'))&&Math.abs(x.km-e.km)/e.km<=0.15).sort((a,b)=>(b.date+'T'+(b.at||'00:00')).localeCompare(a.date+'T'+(a.at||'00:00')))[0];
+ if(!prev)return '';
+ const pace=e.seconds/e.km,old=prev.seconds/prev.km,delta=100*(pace-old)/old;
+ return '<div class="diary-lap"><b>Comparação com corrida semelhante · '+dateLabel(prev.date)+'</b><p>Pace '+paceFmt(old)+' → '+paceFmt(pace)+' ('+(delta>0?'+':'')+fmt(delta,1)+'%)</p>'+(e.fcAvg&&prev.fcAvg?'<p>FC média '+prev.fcAvg+' → '+e.fcAvg+' bpm</p>':'')+'<small>Mesmo local/tipo e distância dentro de 15%. Variações de ritmo, clima e esforço influenciam.</small></div>';
+ }
  function metricLine(e){
   if(e.type==='musculacao')return [e.fichaNome,e.series!=null?e.series+' séries relatadas':'',e.seconds?timeFmt(e.seconds):'',e.intensity].filter(Boolean).join(' · ');
   return [e.km!=null?fmt(e.km)+' km':'',e.seconds?timeFmt(e.seconds):'',e.pace?paceFmt(e.pace):'',e.surface,e.intensity].filter(Boolean).join(' · ');
@@ -97,7 +104,11 @@
  const points=Array.isArray(x.samples)?x.samples:[],fmtNum=n=>Number(n).toFixed(1).replace('.',',');
  function chart(key,title,unit,transform=n=>n){const a=points.filter(p=>Number.isFinite(p[key])&&Number.isFinite(p.t)).map(p=>[p.t,transform(p[key])]).filter(p=>Number.isFinite(p[1]));if(a.length<2)return '';const lo=Math.min(...a.map(p=>p[1])),hi=Math.max(...a.map(p=>p[1])),end=Math.max(1,...a.map(p=>p[0]));const line=a.map(p=>(10+280*p[0]/end).toFixed(1)+','+(90-75*(p[1]-lo)/Math.max(0.01,hi-lo)).toFixed(1)).join(' ');return '<div class="diary-chart"><b>'+title+'</b><svg viewBox="0 0 300 100" role="img" aria-label="'+title+'"><polyline fill="none" stroke="#8bb8f5" stroke-width="2" points="'+line+'"/></svg><small>'+fmtNum(lo)+'–'+fmtNum(hi)+' '+unit+' · amostras do arquivo</small></div>'}
  const geo=points.filter(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lon));let route='';if(geo.length>1){const minX=Math.min(...geo.map(p=>p.lon)),maxX=Math.max(...geo.map(p=>p.lon)),minY=Math.min(...geo.map(p=>p.lat)),maxY=Math.max(...geo.map(p=>p.lat)),cos=Math.max(.01,Math.cos((minY+maxY)/2*Math.PI/180)),span=Math.max((maxX-minX)*cos,maxY-minY,.000001);const pts=geo.map(p=>(10+180*(p.lon-minX)*cos/span).toFixed(2)+','+(190-180*(p.lat-minY)/span).toFixed(2)).join(' ');route='<div class="diary-chart"><b>Percurso aproximado (sem mapa externo)</b><svg viewBox="0 0 200 200" role="img" aria-label="Traçado GPS"><polyline fill="none" stroke="#8bb8f5" stroke-width="2" points="'+pts+'"/></svg></div>'}
- const laps=(x.laps||[]).filter(l=>l.km>0&&l.seconds>0);return '<details class="diary-extra"><summary>Dados importados · '+esc(x.format)+' </summary><small>'+esc(x.filename)+' · '+esc(x.timeBasis||'')+'</small>'+chart('hr','Frequência cardíaca','bpm')+chart('cadence','Cadência','passos/min')+chart('speed','Velocidade','km/h',n=>n*3.6)+route+(laps.length?'<h4>Voltas do arquivo</h4>'+laps.map((l,i)=>'<div class="diary-lap">'+(i+1)+' · '+fmt(l.km)+' km · '+timeFmt(l.seconds)+' · '+paceFmt(l.seconds/l.km)+'</div>').join(''):'')+'</details>';
+ const laps=(x.laps||[]).filter(l=>l.km>0&&l.seconds>0);
+ const z=x.hrZones,values=Array.isArray(z?.seconds)?z.seconds:[],bounds=Array.isArray(z?.bounds)?z.bounds:[];
+ const zoneSum=values.reduce((a,n)=>a+(Number.isFinite(n)&&n>=0?n:0),0);
+ const zoneHtml=zoneSum>0?'<h4>Zonas cardíacas registradas no arquivo</h4>'+values.map((n,i)=>{if(!Number.isFinite(n)||n<0)return '';const below=bounds.length===values.length-1;const label=below&&i===0?'Abaixo da primeira zona':'Zona '+(below?i:i+1);const bound=below?(i===0?bounds[0]:bounds[i]):bounds[i];return '<div class="diary-lap">'+label+(Number.isFinite(bound)?' · limite '+bound+' bpm':'')+' · '+timeFmt(n)+' · '+fmt(100*n/zoneSum,1)+'%</div>'}).join('')+'<small>Limites definidos pelo dispositivo, não estimados pelo aplicativo.</small>':'';
+ return '<details class="diary-extra"><summary>Dados importados · '+esc(x.format)+' </summary><small>'+esc(x.filename)+' · '+esc(x.timeBasis||'')+'</small>'+chart('hr','Frequência cardíaca','bpm')+chart('cadence','Cadência','passos/min')+chart('speed','Pace','min/km',n=>n>0?1000/n/60:NaN)+chart('speed','Velocidade','km/h',n=>n*3.6)+zoneHtml+route+(laps.length?'<h4>Voltas do arquivo</h4>'+laps.map((l,i)=>'<div class="diary-lap">'+(i+1)+' · '+fmt(l.km)+' km · '+timeFmt(l.seconds)+' · '+paceFmt(l.seconds/l.km)+'</div>').join(''):'')+'</details>';
  }
  function mount(){
   if($('#mtDiary'))return;
@@ -155,7 +166,7 @@
     const name=e.type==='corrida'?'Corrida':'Musculação';
     const line=e.auto?[e.fichaNome,e.series+' séries registradas',e.finishedAt?'Encerrada':'Em andamento'].filter(Boolean).join(' · '):metricLine(e);
     card.innerHTML='<summary><b>'+dateLabel(e.date)+(e.at?' · '+esc(e.at):'')+' — '+name+'</b><small>'+esc(e.auto?'Automático · '+line:'Manual'+(line?' · '+line:''))+'</small></summary>'+
-     '<div class="diary-entry-body">'+(e.type==='corrida'?'<div class="diary-metrics">'+runDetails(e)+'</div>':'')+(e.type==='corrida'?importedDetails(e):'')+(e.notes?'<div class="diary-notes">'+esc(e.notes)+'</div>':'')+(e.auto?'<small>Registro automático: consulte Evolução e treino inteligente para detalhes das séries.</small>':'<div class="diary-top"><button type="button" class="alt diary-edit">Editar</button><button type="button" class="alt diary-delete">Excluir anotação</button></div>')+'</div>';
+     '<div class="diary-entry-body">'+(e.type==='corrida'?'<div class="diary-metrics">'+runDetails(e)+'</div>':'')+(e.type==='corrida'?comparisonHTML(e,entries)+importedDetails(e):'')+(e.notes?'<div class="diary-notes">'+esc(e.notes)+'</div>':'')+(e.auto?'<small>Registro automático: consulte Evolução e treino inteligente para detalhes das séries.</small>':'<div class="diary-top"><button type="button" class="alt diary-edit">Editar</button><button type="button" class="alt diary-delete">Excluir anotação</button></div>')+'</div>';
     if(!e.auto){
      $('.diary-edit',card).onclick=()=>{showForm(e);form.scrollIntoView({block:'nearest'})};
      $('.diary-delete',card).onclick=()=>{
@@ -181,7 +192,7 @@
       const x=await window.MeuTreinoImport.parse(file);
       if(known.has(x.hash)){errors.push(file.name+': já importado');continue}
       const entry=normalizeEntry({...x,type:'corrida',duration:x.seconds?timeFmt(x.seconds):'',source:'relogio',notes:''},null);
-      entry.importData={hash:x.hash,filename:x.filename,format:x.format,samples:x.samples,laps:x.laps,timeBasis:x.timeBasis,startMs:x.startMs,elapsed:x.elapsed};
+      entry.importData={hash:x.hash,filename:x.filename,format:x.format,samples:x.samples,laps:x.laps,timeBasis:x.timeBasis,startMs:x.startMs,elapsed:x.elapsed,hrZones:x.hrZones||null};
       known.add(x.hash);staged.push(entry);
      }catch(err){errors.push(file.name+': '+err.message)}
     }
