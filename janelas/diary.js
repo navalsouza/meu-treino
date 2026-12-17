@@ -180,9 +180,8 @@
   }
   let importBusy=false;
   $('#diaryImport').onclick=()=>$('#diaryFiles').click();
-  $('#diaryFiles').onchange=async ev=>{
-   if(importBusy)return;
-   const files=Array.from(ev.target.files||[]);ev.target.value='';if(!files.length)return;
+  async function importRuns(files){
+   if(importBusy||!files.length)return;
    importBusy=true;$('#diaryImport').disabled=true;const box=$('#diaryImportPreview');box.hidden=false;box.replaceChildren();
    const staged=[],errors=[],known=new Set();try{
     for(const e of getDiary())if(e.importData?.hash)known.add(e.importData.hash);
@@ -219,7 +218,9 @@
     };
     box.appendChild(save);const cancel=document.createElement('button');cancel.type='button';cancel.className='alt';cancel.textContent='Cancelar';cancel.onclick=()=>{box.hidden=true;box.replaceChildren()};box.appendChild(cancel);notify('');
    }catch(err){notify(err.message,true)}finally{importBusy=false;$('#diaryImport').disabled=false}
-  };
+  }
+  window.MeuTreinoImportRuns=importRuns;
+  $('#diaryFiles').onchange=ev=>{const files=Array.from(ev.target.files||[]);ev.target.value='';return importRuns(files)};
   $('#diaryNew').onclick=()=>showForm();$('#diaryCancel').onclick=()=>{form.hidden=true;editing=null;notify('')};
   $('#diaryType').onchange=toggleType;$('#diaryKm').oninput=preview;$('#diaryDuration').oninput=preview;
   $('#diaryFilter').onchange=renderList;$('#diaryFilterDate').onchange=renderList;
