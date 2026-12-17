@@ -117,6 +117,22 @@
     });
   }
 
+  function validateMediaManifest(items){
+    if(!Array.isArray(items)||items.length>65532)throw Error('Manifesto de mídias inválido.');
+    const ids=new Set();
+    for(const m of items){
+      if(!m||typeof m.id!=='string'||!m.id||m.id.length>=1000||ids.has(m.id)||typeof m.fileId!=='string'||!m.fileId||typeof m.mimeType!=='string'||!Number.isSafeInteger(m.size)||m.size<0||typeof m.sha256!=='string'||!/^[a-f0-9]{64}$/.test(m.sha256))throw Error('Manifesto de mídia incompleto ou duplicado.');
+      ids.add(m.id);
+    }
+    return items;
+  }
+  function sameRemote(a,b){
+    return !a&&!b||!!a&&!!b&&a.file.id===b.file.id&&!!a.file.modifiedTime&&a.file.modifiedTime===b.file.modifiedTime&&JSON.stringify(a.data)===JSON.stringify(b.data);
+  }
+  function checkSyncBase(remote,meta,lastSeen,automatic){
+    if(!remote){if(meta.snapshotId||lastSeen||automatic)throw Error('Cópia de referência indisponível. Confira o Drive antes de enviar.');return;}
+    if(!meta.snapshotId||meta.snapshotId!==remote.file.id||!lastSeen||lastSeen!==remote.file.modifiedTime)throw Error('Versão diferente no Drive. Exporte o backup local e confira a versão remota antes de enviar.');
+  }
   async function getRemoteState() {
     const file = await findNamed(STATE_NAME);
     if (!file) return null;
@@ -124,6 +140,9 @@
     const parsed = typeof obj === 'string' ? JSON.parse(obj) : obj;
     if (parsed?.formato !== 'meu-treino-drive-v1' || !parsed.armazenamento || !Array.isArray(parsed.midias))
       throw new Error('O arquivo do Drive não está no formato esperado. Nenhum dado foi alterado.');
+    validateMediaManifest(parsed.midias);
+    if(typeof conferirObjetoBackup!=='function')throw Error('Validador de backup indisponível.');
+    conferirObjetoBackup({formato:'meu-treino-backup',versao:1,armazenamento:parsed.armazenamento,midias:[]});
     return {file, data:parsed};
   }
   function getLocalMeta() {
@@ -190,45 +209,42 @@
     try {
       setStatus('Conferindo versão do Drive…','progress');
       const remote = await getRemoteState();
-      const lastSeen = localStorage.getItem(LAST_REMOTE);
-      const cloudModified = remote?.file?.modifiedTime || '';
-      if (remote && cloudModified && cloudModified !== lastSeen && localChanges() &&
-          (automatic || !confirm('O Drive foi modificado por outro dispositivo desde sua última sincronização. Enviar assim mesmo pode substituir esses registros. Deseja continuar?'))) {
-        setStatus('Conflito evitado. Use Carregar do Drive ou exporte um backup antes de sobrescrever.', 'error'); return;
+      const lastSeen=localStorage.getItem(LAST_REMOTE),meta=getLocalMeta();
+      checkSyncBase(remote,meta,lastSeen,automatic);
+      const fields=getLocalFields(),raw=JSON.stringify(fields);
+      if(typeof lerTodasAsMidias!=='function')throw Error('Sistema de mídias indisponível');
+      const list=await lerTodasAsMidias();
+      const old=new Map((remote?.data.midias||[]).map(m=>[m.id,m]));
+      const mediaMeta=[];
+      let i=0;
+      for(const {id,blob} of list){
+        if(!(blob instanceof Blob))throw Error('Mídia inválida.');
+        setStatus('Conferindo mídia '+(++i)+'/'+list.length+'…','progress');
+        const sha256=await byteHash(blob),mimeType=blob.type||'application/octet-stream',previous=old.get(id);
+        if(previous?.sha256===sha256&&previous.size===blob.size&&previous.mimeType===mimeType){mediaMeta.push(previous);continue;}
+        // Unique new file, never modify the file referenced by an earlier manifest.
+        const name='midia-v2-'+crypto.randomUUID()+'.bin';
+        const uploaded=await upsert(name,blob,mimeType);
+        if(!uploaded?.id)throw Error('Envio de mídia não confirmado.');
+        mediaMeta.push({id,name,fileId:uploaded.id,mimeType,size:blob.size,sha256});
       }
-      // Cache do manifesto para não reenviar imagens ao registrar apenas uma série.
-      let mediaMeta = [...(getLocalMeta().midias || [])];
-      if (includeMedia || dirtyMedia) {
-        if (typeof lerTodasAsMidias !== 'function') throw new Error('Sistema de mídias indisponível');
-        const list = await lerTodasAsMidias();
-        const old = new Map(mediaMeta.map(m=>[m.id,m]));
-        const updated = [];
-        let i = 0;
-        for (const {id,blob} of list) {
-          i++;
-          if (!(blob instanceof Blob)) continue;
-          setStatus(`Sincronizando mídia ${i}/${list.length}: ${id}`,'progress');
-          const sha256 = await byteHash(blob);
-          const previous = old.get(id);
-          if (previous?.sha256 === sha256 && previous?.fileId) {updated.push(previous);continue;}
-          const name = safeMediaName(id);
-          const uploaded = await upsert(name, blob, blob.type || 'application/octet-stream');
-          updated.push({id, name, fileId:uploaded.id, mimeType:blob.type || 'application/octet-stream',size:blob.size,sha256});
-        }
-        mediaMeta=updated;
-      }
+      validateMediaManifest(mediaMeta);
+      if(localChanges()!==atStart||JSON.stringify(getLocalFields())!==raw)throw Error('Dados locais mudaram durante o envio. Nenhum manifesto foi atualizado.');
+      if(!sameRemote(remote,await getRemoteState()))throw Error('Versão remota mudou durante o envio. Nenhum manifesto foi atualizado.');
       setStatus('Enviando registros do treino…','progress');
       const snapshot = {
         formato:'meu-treino-drive-v1', schemaVersion:1, salvoEm:stamp(),
-        dispositivo:localIdentity(), armazenamento:getLocalFields(), midias:mediaMeta,
+        dispositivo:localIdentity(), armazenamento:fields, midias:mediaMeta,
         exercicios:'Treino A-B-D-E-C / histórico preservado'
       };
       const response = await upsert(STATE_NAME, new Blob([JSON.stringify(snapshot)], {type:'application/json'}), 'application/json');
+      const confirmed=await getRemoteState();
+      if(!confirmed||confirmed.file.id!==response.id||!confirmed.file.modifiedTime||JSON.stringify(confirmed.data)!==JSON.stringify(snapshot))throw Error('Não foi possível confirmar a versão enviada. Confira o Drive antes de tentar novamente.');
       localStorage.setItem(SNAPSHOT_META, JSON.stringify({midias:mediaMeta,snapshotId:response.id}));
-      localStorage.setItem(LAST_REMOTE, response.modifiedTime || (await findNamed(STATE_NAME))?.modifiedTime || '');
+      localStorage.setItem(LAST_REMOTE, confirmed.file.modifiedTime);
       lastSyncedLocalTime = atStart;
       if (localChanges() === atStart) localStorage.removeItem('mt2_dirty_at');
-      dirtyMedia=false; remoteStateCache={file:{id:response.id,modifiedTime:response.modifiedTime},data:snapshot};
+      if(localChanges()===atStart)dirtyMedia=false; remoteStateCache=confirmed;
       setStatus(`✓ Sincronizado com o Drive: ${mediaMeta.length} mídias e registros de treino.`, 'success');
     } catch(err) { setStatus('Falha na sincronização: '+err.message, 'error'); }
     finally {busy=false;toggleButtons();}
@@ -241,20 +257,21 @@
       setStatus('Buscando dados no Google Drive…','progress');
       const remote = await getRemoteState();
       if (!remote) {setStatus('Não há dados no Drive ainda.','error');return;}
-      const obj = {formato:'meu-treino-backup', versao:1, geradoEm:remote.data.salvoEm,
-        aplicativo:'Meu Treino de Hipertrofia', armazenamento:remote.data.armazenamento, midias:[]};
+      const before=JSON.stringify(getLocalFields()),atStart=localChanges(),midias=[];
       let i = 0;
       for (const media of remote.data.midias) {
         setStatus(`Baixando mídia ${++i}/${remote.data.midias.length}…`, 'progress');
         const r = await fetch(API + '/files/' + encodeURIComponent(media.fileId) + '?alt=media', {headers:{Authorization:'Bearer '+token}});
         if (!r.ok) throw requestError(r, await r.json().catch(()=>null));
         const blob = await r.blob();
-        if (await byteHash(blob) !== media.sha256) throw new Error('Mídia corrompida: '+media.id);
-        const dataUrl = await new Promise((resolve,reject) => {const rd=new FileReader();rd.onload=()=>resolve(rd.result);rd.onerror=()=>reject(rd.error);rd.readAsDataURL(blob)});
-        obj.midias.push({id:media.id,conteudo:dataUrl});
+        if (blob.size!==media.size||await byteHash(blob) !== media.sha256) throw new Error('Mídia corrompida: '+media.id);
+        midias.push({id:media.id,blob:new Blob([blob],{type:media.mimeType})});
       }
       // Reutilizar o restaurador existente, inclusive validação e recuperação.
-      await restaurarBackup(new File([JSON.stringify(obj)],'restauracao-drive.json',{type:'application/json'}));
+      if(!window.MeuTreinoZip?.criar)throw Error('Leitor ZIP indisponível.');
+      const archive=await window.MeuTreinoZip.criar(remote.data.armazenamento,midias);
+      if(localChanges()!==atStart||JSON.stringify(getLocalFields())!==before||!sameRemote(remote,await getRemoteState()))throw Error('Dados locais ou remotos mudaram durante a leitura. Restauração interrompida.');
+      await restaurarBackup(archive.blob);
       const restored = $('backupStatus')?.textContent?.includes('Restauração concluída');
       if (restored) {
         localStorage.setItem(SNAPSHOT_META, JSON.stringify({midias:remote.data.midias,snapshotId:remote.file.id}));
