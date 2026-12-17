@@ -23,3 +23,29 @@ get('siaWeight').onclick();assert.equal(get('mtWeights').open,true);assert.ok(ca
 get('siaActivity').onclick();assert.ok(calls.some(x=>x[0]==='click'&&x[1]==='diaryNew'));
 get('siaSheets').onclick();assert.equal(get('gerenciadorFichas').open,true);
 console.log('SIA: reconhecimento, encaminhamento, atalhos e rejeição de formatos incompatíveis aprovados.');
+
+{
+ const coach=read('coach.js'),a=coach.indexOf(' function dataBR('),b=coach.indexOf('function fillAdvancedProgress(',a);
+ assert.ok(a>=0&&b>a);
+ const history=[];
+ const c={hoje:()=> '2026-12-17',getHistory:()=>history,registroDoExercicio:(r,e,option)=>r.baseId===e.mt3id&&r.opcao===option,money:v=>String(v)};
+ vm.runInNewContext(coach.slice(a,b),c);
+ const e={mt3id:'ex1',series:3,reps:'8-12'},f={uid:'f1'},sets=Array.from({length:3},()=>({kg:20,reps:12,rir:2,ok:true}));
+ assert.equal(c.dataBR('2026-12-17'),'17/12/2026');
+ assert.equal(c.progressionAdvice(sets,e,true).ready,true);
+ assert.equal(c.progressionAdvice(sets,e,false).ready,false);
+ assert.equal(c.progressionAdvice(sets.slice(0,2),e,true).ready,false);
+ assert.equal(c.progressionAdvice(sets.map(s=>({...s,rir:undefined})),e,true).ready,false);
+ assert.equal(c.progressionAdvice(sets.map(s=>({...s,rir:''})),e,true).ready,false);
+ assert.equal(c.progressionAdvice(sets.map((s,i)=>({...s,rir:i?2:0})),e,true).ready,false);
+ assert.equal(c.progressionAdvice(sets.map((s,i)=>({...s,kg:i?20:25})),e,true).ready,false);
+ assert.equal(c.progressionAdvice(sets,{...e,reps:'12'},true).ready,true);
+ assert.equal(c.progressionAdvice(sets,{...e,reps:'12-8'},true).ready,false);
+ const session=(date,option,finished,ss=sets)=>({date,fichaUid:'f1',startedAt:date+'T12:00:00',finishedAt:finished?date+'T13:00:00':null,exercises:[{baseId:'ex1',opcao:option,sets:ss}]});
+ history.push(session('2026-12-14',0,true,sets.map(s=>({...s,kg:18}))),session('2026-12-16',0,true),session('2026-12-17',1,true));
+ const before=JSON.stringify(history);
+ const r=c.consultProgress(f,e,0);assert.equal(r.ready,true);assert.match(r.summary,/16\/12\/2026/);assert.match(r.summary,/volume 720/);assert.match(r.summary,/anterior: 18 kg/);
+ assert.equal(JSON.stringify(history),before);
+ history.push(session('2026-12-17',0,false));assert.equal(c.consultProgress(f,e,0).ready,false);
+ console.log('Progressão: sessões encerradas, metas fixas e faixas, RIR ausente, séries incompletas, alternativas e volume por sessão; sem alterar histórico.');
+}

@@ -201,64 +201,54 @@
  }
  function idsExercicio(e){return [e?.mt3id,e?.mt3legacyId].filter(Boolean)}
  function registroDoExercicio(reg,e,option){return idsExercicio(e).includes(reg?.baseId)&&reg?.opcao===option}
- function lastOfExercise(fichaUid,exId,option){
-  for(const entry of getHistory().slice().sort((a,b)=>b.date.localeCompare(a.date))){
-   if(entry.fichaUid!==fichaUid||entry.date>=hoje())continue;
-   const x=(entry.exercises||[]).find(x=>(Array.isArray(exId)?exId:[exId]).includes(x.baseId)&&x.opcao===option);
-   if(x)return {...x,date:entry.date};
-  }
-  return null;
+ function dataBR(value){return String(value??'').replace(/^(\d{4})-(\d{2})-(\d{2})$/,'$3/$2/$1')}
+ function progressionSets(items){return (Array.isArray(items)?items:[]).filter(s=>s&&s.ok!==false&&Number.isFinite(Number(s.kg))&&Number(s.kg)>0&&Number.isInteger(Number(s.reps))&&Number(s.reps)>0)}
+ function progressionRange(value){
+  const m=String(value??'').trim().match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/);
+  if(!m)return null;const low=Number(m[1]),high=Number(m[2]||m[1]);return low>0&&high>=low&&high<=100?{low,high}:null;
+ }
+ function progressionAdvice(items,exercise,finished){
+  const sets=progressionSets(items),range=progressionRange(exercise.reps),planned=Number(exercise.series);
+  const complete=!!range&&Number.isInteger(planned)&&planned>0&&sets.length>=planned&&sets.length===items.length&&sets.every(s=>Number(s.reps)>=range.high);
+  const same=sets.length>0&&sets.every(s=>Number(s.kg)===Number(sets[0].kg));
+  const known=sets.every(s=>s.rir!==null&&s.rir!==undefined&&s.rir!==''&&Number.isFinite(Number(s.rir))&&Number(s.rir)>=0&&Number(s.rir)<=5);
+  const effort=known&&sets.every(s=>Number(s.rir)>=1);
+  const ready=finished&&complete&&same&&effort;
+  let detail;
+  if(!sets.length)detail='Sem séries com carga e repetições válidas para comparar.';
+  else if(!finished)detail='Sessão em andamento. Encerre o treino para avaliar a progressão.';
+  else if(complete&&!known)detail='Meta de repetições atingida. Registre o RIR de todas as séries antes de decidir aumentar a carga.';
+  else if(complete&&!effort)detail='Meta atingida com esforço máximo em alguma série. Considere repetir a carga.';
+  else if(ready)detail='Meta atingida com RIR ≥ 1. Se técnica e recuperação estiverem boas, considere a menor subida de carga disponível.';
+  else if(complete&&!same)detail='Cargas diferentes entre séries. Compare séries equivalentes antes de decidir aumentar.';
+  else if(range&&sets.some(s=>Number(s.reps)<range.low))detail='Há séries abaixo da meta mínima. Priorize técnica e recuperação antes de aumentar a carga.';
+  else if(range)detail='Progrida gradualmente até '+range.high+' repetições em todas as séries previstas.';
+  else detail='Compare carga, repetições e esforço nas próximas sessões.';
+  return {detail,ready};
+ }
+ function progressionHistory(history,f,e,option){
+  return history.filter(h=>h&&h.fichaUid===f.uid&&h.date<=hoje()).flatMap(h=>{
+   const ex=(h.exercises||[]).find(x=>registroDoExercicio(x,e,option)&&progressionSets(x.sets).length);
+   return ex?[{date:h.date,startedAt:h.startedAt||h.updatedAt||h.date,finished:!!h.finishedAt,sets:ex.sets}]:[];
+  }).sort((a,b)=>String(b.startedAt).localeCompare(String(a.startedAt)));
  }
  function nextProgress(e,f,gi,ei){
-  const active=Number(e.opcaoAtiva)||0;
-  const prev=lastOfExercise(f.uid,idsExercicio(e),active);
-  const sets=(e.sets||[]).filter(v=>v.ok&&num(v.kg)>0&&toInt(v.reps)>0);
-  const reps=String(e.reps||'').match(/(\d+)\s*[-–]\s*(\d+)/);
-  const upper=reps?Number(reps[2]):null;
-  const lower=reps?Number(reps[1]):null;
-  if(!sets.length){
-   if(prev){const best=prev.sets.reduce((a,b)=>a.kg>=b.kg?a:b,prev.sets[0]);return 'Último registro ('+prev.date.slice(8,10)+'/'+prev.date.slice(5,7)+'): '+money(best.kg)+' kg × '+best.reps+' rep. Mantenha boa técnica.'}
-   return 'Registre suas séries para receber sugestões de progressão com base no desempenho real.';
-  }
-  const working=sets.map(s=>num(s.kg));const same=working.every(v=>v===working[0]);
-  const ready=!!upper&&sets.length>=Math.max(1,Number(e.series)||1)&&sets.every(s=>toInt(s.reps)>=upper);
-  const hasRir=sets.every(s=>s.rir!==null);
-  const effort=sets.every(s=>s.rir===null||s.rir>=1);
-  if(ready&&same&&!hasRir)return 'Faixa concluída. Registre o RIR de todas as séries para avaliar com mais segurança uma possível subida de carga.';
-  if(ready&&same&&effort)return 'Você alcançou o topo da faixa ('+upper+' rep.). Se manteve a técnica e recuperou bem, considere a menor subida de carga disponível no próximo treino.';
-  if(ready&&!effort)return 'Topo de repetições atingido, mas houve esforço máximo (RIR 0). Considere repetir a carga antes de aumentar.';
-  if(lower&&sets.some(s=>toInt(s.reps)<lower))return 'Algumas séries ficaram abaixo de '+lower+' repetições. Priorize recuperação, execução e ajuste de carga.';
-  if(upper)return 'Objetivo: progredir gradualmente até '+upper+' repetições com boa forma antes de subir a carga.';
-  return 'Registre carga, repetições e RIR; aumente a exigência gradualmente, conforme sua recuperação.';
+  const sets=(e.sets||[]).filter(v=>v.ok);
+  if(sets.length)return progressionAdvice(sets,e,false).detail;
+  const last=progressionHistory(getHistory(),f,e,Number(e.opcaoAtiva)||0).find(x=>x.finished);
+  if(!last)return 'Registre suas séries para receber sugestões de progressão com base no desempenho real.';
+  return 'Último treino encerrado ('+dataBR(last.date)+'): '+progressionAdvice(last.sets,e,true).detail;
  }
-function consultProgress(f,e,option=0){
- const matches=[];
- for(const h of getHistory()){
-  if(h.fichaUid!==f.uid)continue;
-  const ex=(h.exercises||[]).find(x=>registroDoExercicio(x,e,option)&&(x.sets||[]).length);
-  if(ex)matches.push({date:h.date,startedAt:h.startedAt||h.updatedAt||h.date,finished:!!h.finishedAt,...ex});
+ function consultProgress(f,e,option=0){
+  const matches=progressionHistory(getHistory(),f,e,option),last=matches[0];
+  if(!last)return {summary:'Nenhuma série com carga registrada no histórico desta opção.',detail:'Registre séries para gerar uma recomendação.',ready:false};
+  const before=matches.slice(1).find(x=>x.finished),items=progressionSets(last.sets),best=Math.max(...items.map(s=>Number(s.kg)));
+  const previous=before?progressionSets(before.sets):[],previousBest=previous.length?Math.max(...previous.map(s=>Number(s.kg))):null;
+  const volume=items.reduce((n,s)=>n+Number(s.kg)*Number(s.reps),0),prevVolume=previous.reduce((n,s)=>n+Number(s.kg)*Number(s.reps),0);
+  const comparison=previousBest===null?'': ' · anterior: '+money(previousBest)+' kg; volume '+money(prevVolume)+' kg × rep.';
+  const advice=progressionAdvice(last.sets,e,last.finished);
+  return {summary:dataBR(last.date)+' · '+(last.finished?'Encerrada':'Em andamento')+' · '+items.length+' séries · melhor carga '+money(best)+' kg · volume '+money(volume)+' kg × rep.'+comparison,...advice};
  }
- matches.sort((a,b)=>String(b.startedAt).localeCompare(String(a.startedAt)));
- const last=matches[0],before=matches[1];
- if(!last)return {summary:'Nenhuma série concluída no histórico desta opção.',detail:'Registre séries para gerar uma recomendação.',ready:false};
- const reps=String(e.reps||'').match(/(\d+)\s*[-–]\s*(\d+)/);
- const upper=reps?Number(reps[2]):null;
- const items=last.sets.filter(s=>s.kg>0&&s.reps>0),all=last.sets||[];
- const equal=items.length>0&&items.every(s=>Number(s.kg)===Number(items[0].kg));
- const complete=upper!==null&&all.length>=Number(e.series||1)&&items.length===all.length&&items.every(s=>s.reps>=upper);
- const rirKnown=all.every(s=>s.rir!==null&&s.rir!==undefined);
- const rirOk=all.every(s=>Number(s.rir)>=1);
- const best=items.reduce((a,b)=>!a||b.kg>a.kg?b:a,null);
- let detail;
- if(complete&&equal&&rirKnown&&rirOk)detail='Topo da faixa atingido com RIR ≥ 1 em todas as séries. Se a execução foi boa e você recuperou bem, considere a menor subida de carga disponível.';
- else if(complete&&!rirKnown)detail='Repetições atingidas. Registre o RIR antes de decidir aumentar a carga.';
- else if(complete&&!rirOk)detail='Repetições atingidas perto da falha. Considere consolidar a carga no próximo treino.';
- else if(upper)detail='Mantenha a técnica e procure aproximar as séries de '+upper+' repetições antes de aumentar a carga.';
- else detail='Compare carga, repetições e esforço ao longo das próximas sessões.';
- const delta=before&&best?(()=>(best.kg-(before.sets||[]).reduce((mx,s)=>Math.max(mx,Number(s.kg)||0),0)))():null;
- const comparison=delta===null?'':delta>0?` · +${money(delta)} kg frente à sessão anterior`:delta<0?` · ${money(delta)} kg frente à sessão anterior`:' · carga máxima igual à anterior';
- return {summary:`${last.date} · ${all.length} séries · melhor carga ${best?money(best.kg)+' kg':'sem carga registrada'}${comparison}`,detail,ready:complete&&equal&&rirKnown&&rirOk};
-}
 function fillAdvancedProgress(){
  const select=$('#mt3ProgressSelect'),host=$('#mt3ProgressInfo');if(!select||!host)return;
  select.replaceChildren();
@@ -577,7 +567,7 @@ function recoveryAdvice(r={},groups=[]){
     <small>O resumo combina séries concluídas com imagens anatômicas já cadastradas por você.</small>
     <div id="mt3Gallery" class="mt3-gallery"><small>Carregando imagens anatômicas da semana...</small></div>
     <h3>Calendário · últimos 35 dias</h3>
-    <div class="mt3-cal">${days.map(d=>`<div class="mt3-date ${d.done?'done':''}" title="${d.date}">${d.label}</div>`).join('')}</div>
+    <div class="mt3-cal">${days.map(d=>`<div class="mt3-date ${d.done?'done':''}" title="${dataBR(d.date)}">${d.label}</div>`).join('')}</div>
     <h3>Gráficos de evolução por exercício</h3>
     <label>Exercício<select id="mt3ChartSelect"></select></label>
     <small>Melhor carga registrada por dia (kg)</small><canvas id="mt3ChartLoad" class="mt3-chart" aria-label="Evolução da carga por sessão"></canvas>
@@ -592,7 +582,7 @@ function recoveryAdvice(r={},groups=[]){
     <div class="mt3-history">${x.length?x.map(h=>{
       const done=h.exercises.reduce((a,e)=>a+e.sets.length,0);
       const time=h.startedAt?new Date(h.startedAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):'';
-      return `<div class="mt3-history-item">${esc(h.date)} ${esc(time)} · ${esc(h.fichaNome)} · <b>${done} séries</b> · ${h.exercises.length} exercícios · ${h.finishedAt?'Encerrada':'Em andamento'}${htmlAdaptacaoSessao(h)}</div>`
+      return `<div class="mt3-history-item">${esc(dataBR(h.date))} ${esc(time)} · ${esc(h.fichaNome)} · <b>${done} séries</b> · ${h.exercises.length} exercícios · ${h.finishedAt?'Encerrada':'Em andamento'}${htmlAdaptacaoSessao(h)}</div>`
      }).join(''):'<p>Nenhuma sessão registrada ainda.</p>'}</div>
     <div class="mt3-actions"><button type="button" id="mt3CSV">↓ Exportar histórico CSV</button><button type="button" id="mt3HistoryJson">↓ Histórico JSON</button><button type="button" id="mt3HistoryCheck">✓ Conferir histórico</button><button type="button" id="mt3Snapshot">📦 Guardar versão dos registros</button><button type="button" id="mt3Validate">✓ Conferir backup JSON</button></div>
     <input type="file" id="mt3BackupInput" accept=".json,application/json" hidden>
