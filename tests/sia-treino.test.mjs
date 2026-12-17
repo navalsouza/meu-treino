@@ -76,3 +76,37 @@ console.log('SIA: reconhecimento, encaminhamento, atalhos e rejeição de format
  function diaryJS(){return read('diary.js')}
  console.log('Corrida e recuperação: janela de 24h, registros incompletos, duplicatas, intensidade percebida, comparação manual e preservação do diário.');
 }
+
+{
+ const weights=read('weights.js'),a=weights.indexOf('function morningTrend('),b=weights.indexOf('function mount()',a);
+ const dateLocal=weights.slice(weights.indexOf('const dateLocal='),weights.indexOf('const nowTime='));
+ const valid=weights.slice(weights.indexOf('function validDate('),weights.indexOf('function save('));
+ const c={};vm.runInNewContext(dateLocal+'\n'+valid+'\n'+weights.slice(a,b),c);
+ const entries=[
+ {date:'2026-09-19',at:'06:00',when:'manha',kg:95},
+ {date:'2026-11-20',at:'06:00',when:'manha',kg:92},
+ {date:'2026-12-10',at:'06:00',when:'manha',kg:91},
+ {date:'2026-12-10',at:'07:00',when:'manha',kg:91.5},
+ {date:'2026-12-17',at:'06:00',when:'manha',kg:90},
+ {date:'2026-12-17',at:'22:00',when:'depois',kg:88},
+ {date:'2026-12-18',at:'06:00',when:'manha',kg:89}];
+ const measures=[{data:'2026-11-20',peso:92,cintura:96,peito:110,braco:35},{data:'2026-12-10',cintura:95},{data:'2026-12-17',cintura:94,peito:111,braco:0},{data:'2026-12-10',cintura:97}];
+ const before=JSON.stringify([entries,measures]),r=c.bodyTrend(entries,measures,'2026-12-17',30);
+ assert.equal(r.morning.count,3);assert.equal(r.morning.delta,-2);assert.equal(r.morning.last.value,90);
+ assert.equal(r.measures.cintura.delta,-2);assert.equal(r.measures.cintura.ambiguous,1);
+ assert.equal(r.measures.peito.delta,1);assert.equal(r.measures.braco.delta,null);assert.equal(r.measures.peso.delta,null);
+ assert.equal(c.bodyTrend(entries,measures,'2026-12-17',90).morning.delta,-5);
+ assert.equal(c.bodyTrend([],[],'2026-12-17',30).morning.delta,null);
+ assert.equal(JSON.stringify([entries,measures]),before);
+ const coach=read('coach.js'),x=coach.indexOf(' function mergeBodyMeasure('),y=coach.indexOf(' function drawPanel()',x);
+ vm.runInNewContext(coach.slice(x,y),c);
+ const next=c.mergeBodyMeasure(measures,'2026-12-17',{braco:'36,5'});
+ assert.equal(next.length,measures.length);assert.equal(next[2].cintura,94);assert.equal(next[2].braco,36.5);assert.equal(measures[2].braco,0);
+ assert.equal(c.mergeBodyMeasure(measures,'2026-12-18',{peso:'90'}).length,measures.length+1);
+ assert.throws(()=>c.mergeBodyMeasure(measures,'2026-12-10',{peso:'90'}),/conflitantes/);
+ assert.throws(()=>c.mergeBodyMeasure(measures,'2026-12-17',{peso:'0'}),/positiva/);
+ assert.throws(()=>c.mergeBodyMeasure(measures,'2026-12-17',{}),/pelo menos/);
+ assert.throws(()=>c.mergeBodyMeasure({},'2026-12-17',{peso:'90'}),/inválido/);
+ assert.match(weights,/id="wtTrendDays"/);assert.match(coach,/measures\.find\(x=>x\?\.data===hoje\(\)\)/);
+ console.log('Evolução corporal: 30/90 dias, primeira pesagem ao acordar, campos ausentes, conflitos, medidas parciais e histórico preservado.');
+}
