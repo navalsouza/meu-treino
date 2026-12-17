@@ -1,0 +1,19 @@
+name: Verificações SIA Meu Treino
+on:
+  pull_request:
+  push:
+    branches: [main, sia-treino-acoes]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Testar menu e importação
+        run: node tests/sia-treino.test.mjs
+      - name: Conferir sintaxe dos módulos
+        run: find janelas -maxdepth 1 -name '*.js' -print0 | xargs -0 -n 1 node --check
