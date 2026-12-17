@@ -478,7 +478,7 @@ function recentRuns(entries,now=Date.now()){
  for(const e of entries){
   if(!e||e.type!=='corrida'||typeof e.id!=='string'||seen.has(e.id)||typeof e.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(e.date))continue;
   seen.add(e.id);
-  if(e.date<day(yesterday)||e.date>day(today))continue;
+  if(e.date>day(today))continue;
   const validTime=typeof e.at==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(e.at);
   const seconds=typeof e.seconds==='number'&&Number.isFinite(e.seconds)&&e.seconds>0?e.seconds:null;
   const km=typeof e.km==='number'&&Number.isFinite(e.km)&&e.km>0?e.km:null;
@@ -486,7 +486,7 @@ function recentRuns(entries,now=Date.now()){
   // Use the diary's editable date/time; do not silently override it with imported metadata.
   const start=validTime?new Date(e.date+'T'+e.at+':00').getTime():NaN;
   const item={id:e.id,date:e.date,km,seconds,intensity};
-  if(!Number.isFinite(start)){uncertain.push(item);continue}
+  if(!Number.isFinite(start)){if(e.date>=day(yesterday))uncertain.push(item);continue}
   if(start>now)continue;
   if(seconds===null){if(start>=limit)uncertain.push(item);continue}
   const end=start+seconds*1000;
