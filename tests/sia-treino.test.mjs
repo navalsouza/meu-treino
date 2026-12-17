@@ -110,3 +110,27 @@ console.log('SIA: reconhecimento, encaminhamento, atalhos e rejeição de format
  assert.match(weights,/id="wtTrendDays"/);assert.match(coach,/measures\.find\(x=>x\?\.data===hoje\(\)\)/);
  console.log('Evolução corporal: 30/90 dias, primeira pesagem ao acordar, campos ausentes, conflitos, medidas parciais e histórico preservado.');
 }
+
+{
+ const coach=read('coach.js');
+ const section=(a,b)=>{const x=coach.indexOf(a),y=coach.indexOf(b,x+1);assert.ok(x>=0&&y>x);return coach.slice(x,y)};
+ const c={hoje:()=> '2026-12-17',norm:v=>String(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(),registroDoExercicio:(r,e,o)=>r.baseId===e.mt3id&&r.opcao===o,opcoesExercicio:e=>[{nome:e.nome},{nome:'Alternativa'}]};
+ vm.runInNewContext(section(' function dataBR(','function fillAdvancedProgress(')+section('function recoveryContext(','function recoveryAdvice(')+section(' function trainingOverview(',' function drawPanel()'),c);
+ const exercise={mt3id:'e1',nome:'Exercício fictício',series:3,reps:'8-12',sets:[]},ficha={uid:'f1',grupos:[{nome:'Quadríceps',ex:[exercise,{...exercise,mt3id:'e2',nome:'Sem referência'}]}]};
+ const history=[{date:'2026-12-16',fichaUid:'f1',finishedAt:'2026-12-16T20:00:00',exercises:[{baseId:'e1',opcao:0,sets:[1,2,3].map(()=>({kg:20,reps:12,rir:2,ok:true}))}]}];
+ const diary={available:true,known:[],uncertain:[],intensity:''},rec={energia:4,sono:4,dor:1,corrida:'nao'};
+ const before=JSON.stringify([ficha,history,rec,diary]);
+ const overview=(r=rec,d=diary)=>c.trainingOverview(ficha,history,r,d);
+ assert.deepEqual(Array.from(overview().exercises,e=>e.status),['considerar','sem-dados']);
+ assert.equal(overview({...rec,sono:1}).exercises[0].status,'recuperar');
+ assert.equal(overview({...rec,dor:4}).exercises[0].status,'recuperar');
+ assert.equal(overview({...rec,energia:undefined}).exercises[0].status,'conferir');
+ assert.equal(overview(rec,{...diary,available:false}).exercises[0].status,'conferir');
+ assert.equal(overview(rec,{...diary,known:[{intensity:''}]}).exercises[0].status,'conferir');
+ assert.equal(overview(rec,{...diary,known:[{intensity:'moderada'}],intensity:'moderada'}).exercises[0].status,'recuperar');
+ assert.equal(JSON.stringify([ficha,history,rec,diary]),before);
+ exercise.opcaoAtiva=1;assert.equal(overview().exercises[0].status,'sem-dados');
+ exercise.opcaoAtiva=0;exercise.sets=[{ok:true}];assert.equal(overview().exercises[0].status,'em-andamento');
+ assert.match(coach,/Assistente de treino · hoje/);
+ console.log('Assistente: recuperação incompleta, corrida, progressão por opção e sessão em andamento; nenhuma alteração nos registros.');
+}

@@ -563,6 +563,44 @@ function recoveryAdvice(r={},groups=[]){
   if(!Object.keys(patch).length)throw Error('Informe pelo menos uma medida.');
   return matches.length?rows.map(x=>x.data===date?{...x,...patch}:x):[...rows,{data:date,...patch}];
  }
+ // Consolidated advice, not a prescription: no training or health data is written.
+ function trainingOverview(f,history,recovery,diary){
+  const groups=(f?.grupos||[]).map(g=>g.nome);
+  const context=recoveryContext(recovery,diary);
+  const legs=groups.some(g=>/quadriceps|posterior|perna|gluteo|panturrilha|adutor|abdutor/.test(norm(g)));
+  const reasons=[];
+  const known=v=>v!==null&&v!==undefined&&v!==''&&Number.isInteger(Number(v))&&Number(v)>=1&&Number(v)<=5;
+  if(known(context.energia)&&Number(context.energia)<=2)reasons.push('energia baixa');
+  if(known(context.sono)&&Number(context.sono)<=2)reasons.push('sono ruim');
+  if(known(context.dor)&&Number(context.dor)>=4)reasons.push('dor muscular elevada');
+  if(context.corrida==='forte'||(legs&&context.corrida==='moderada'))reasons.push('corrida recente exigente para a ficha');
+  const missing=['energia','sono','dor'].filter(k=>!known(context[k]));
+  const runUncertain=!diary.available||diary.uncertain.length>0||diary.known.some(x=>!x.intensity);
+  const review=missing.length>0||runUncertain;
+  const exercises=[];
+  for(const g of f?.grupos||[])for(const e of g.ex||[]){
+   const options=typeof opcoesExercicio==='function'?opcoesExercicio(e):[{nome:e.nome}];
+   const option=Math.max(0,Math.min(options.length-1,Number(e.opcaoAtiva)||0));
+   const last=progressionHistory(history,f,e,option)[0];
+   const active=(e.sets||[]).some(s=>s.ok);
+   const advice=last?progressionAdvice(last.sets,e,last.finished):null;
+   let status='manter',detail=advice?.detail||'Registre séries, carga e RIR para obter uma referência.';
+   if(!last&&!active)status='sem-dados';
+   else if(active||last&&!last.finished){status='em-andamento';detail='Conclua a sessão antes de avaliar nova progressão.';}
+   else if(advice?.ready){
+    if(reasons.length){status='recuperar';detail='Meta anterior atingida; priorize recuperação antes de subir carga.';}
+    else if(review){status='conferir';detail='Meta anterior atingida; confira os dados de recuperação e corrida antes de decidir.';}
+    else{status='considerar';detail=advice.detail;}
+   }
+   exercises.push({nome:options[option]?.nome||e.nome||'Exercício',grupo:g.nome,status,detail});
+  }
+  return {exercises,reasons,missing,runUncertain,level:reasons.length?'atenção':review?'conferir':'contexto registrado'};
+ }
+ function trainingOverviewHTML(result){
+  const labels={'manter':'Consolidar carga','sem-dados':'Sem histórico suficiente','em-andamento':'Sessão em andamento','recuperar':'Priorizar recuperação','conferir':'Conferir recuperação','considerar':'Pode considerar progressão'};
+  const count=k=>result.exercises.filter(x=>x.status===k).length;
+  return '<div class="mt3-note"><b>Ficha exibida · '+esc(result.level)+'</b><p>'+esc(result.reasons.length?result.reasons.join(' · '):result.missing.length?'Complete o registro de recuperação.':'Observe técnica, esforço e recuperação.')+'</p>'+(result.runUncertain?'<p>Dados de corrida incompletos ou indisponíveis; não presumimos intensidade.</p>':'')+'<div class="mt3-grid">'+[['Possível progressão',count('considerar')],['Consolidar / conferir',count('manter')+count('recuperar')+count('conferir')],['Sem referência',count('sem-dados')],['Em andamento',count('em-andamento')]].map(([n,v])=>'<div class="mt3-metric"><span>'+n+'</span><strong>'+v+'</strong></div>').join('')+'</div><details class="mt3-subpanel"><summary>Conferir exercício por exercício</summary>'+result.exercises.map(x=>'<div class="mt3-history-item"><b>'+esc(x.nome)+'</b> · '+esc(x.grupo)+'<p>'+labels[x.status]+' — '+esc(x.detail)+'</p></div>').join('')+'</details><small>Sugestões baseadas nos registros disponíveis, não em diagnóstico. Nenhuma carga, série ou divisão é alterada. Consulte a evolução corporal no painel de pesagens; ela não determina sozinha a progressão.</small></div>';
+ }
  function drawPanel(){
   const host=$('#mt3Body');if(!host)return;
   const weekly=allSets(7),monthly=allSets(28),records=getHistory().filter(h=>(h.exercises||[]).some(x=>x.sets.length));
@@ -584,6 +622,7 @@ function recoveryAdvice(r={},groups=[]){
   const recovery=read(R,{})[hoje()]||{};
   const currentGroupNames=(getCurrent()[typeof vistaTreino==='number'?vistaTreino:0]?.grupos||[]).map(g=>g.nome);
   const diary=diaryRecovery(),readiness=recoveryAdvice(recoveryContext(recovery,diary),currentGroupNames);
+  const overview=trainingOverview(getCurrent()[typeof vistaTreino==='number'?vistaTreino:0],getHistory(),recovery,diary);
   const measures=read(M,[]);const lastMeasure=Array.isArray(measures)?measures.find(x=>x?.data===hoje()):null;
   const todaySessions=records.filter(h=>h.date===hoje()).length;
   const x=adaptiveRecords.slice().sort((a,b)=>String(b.updatedAt||b.date).localeCompare(String(a.updatedAt||a.date))).slice(0,12);
@@ -593,6 +632,8 @@ function recoveryAdvice(r={},groups=[]){
   const opts=['Peitoral superior','Peito','Deltoide lateral','Ombros','Costas','Bíceps','Tríceps','Glúteos','Quadríceps','Posterior','Panturrilhas','Abdômen'];
   const phaseDays=currentPhase?Math.max(0,Math.floor((new Date(hoje()+'T12:00')-new Date(currentPhase.start+'T12:00'))/86400000)):0;
   host.innerHTML=`
+    <h3>Assistente de treino · hoje</h3>
+    ${trainingOverviewHTML(overview)}
     <div class="mt3-grid">
      <div class="mt3-metric"><span>Séries concluídas · 7 dias</span><strong>${weekly.length}</strong><span>${Object.keys(byGroup).length} grupos estimulados</span></div>
      <div class="mt3-metric"><span>Sessões com registros</span><strong>${records.length}</strong><span>${todaySessions} hoje</span></div>
