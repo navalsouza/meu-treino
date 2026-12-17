@@ -551,6 +551,18 @@ function recoveryAdvice(r={},groups=[]){
   const comps=comparativoSessao(h).map(e=>'<div class="mt3-history-item">'+esc(e.nome)+' · '+(e.prev===null?'Sem referência anterior':money(e.prev)+' → ') +money(e.now)+' kg'+(e.change===null?'':' · '+(e.change>0?'+':'')+e.change.toFixed(1).replace('.',',')+'%')+'</div>').join('');
   return '<details class="mt3-subpanel"><summary>'+esc(title)+' · '+pct+'% das posições previstas realizadas</summary><p>'+r.realizadas+' séries realizadas · '+r.previstas+' previstas · '+r.puladas+' puladas · '+r.pendentes+(h.finishedAt?' não realizadas':' pendentes')+'</p>'+detalhes+(comps?'<h4>Maior carga: sessão anterior → atual</h4>'+comps+'<small>Comparação da mesma opção e exercício; não é uma estimativa de ganho muscular.</small>':'')+'</details>';
  }
+ // Only explicitly entered fields for today's record; preserve all other history.
+ function mergeBodyMeasure(rows,date,fields){
+  if(!Array.isArray(rows)||rows.some(x=>!x||typeof x!=='object'||Array.isArray(x)||typeof x.data!=='string'))throw Error('Histórico de medidas inválido. Cópia preservada.');
+  const matches=rows.filter(x=>x.data===date);if(matches.length>1)throw Error('Há medidas conflitantes nesta data. Confira o backup.');
+  const patch={};for(const k of ['peso','cintura','peito','braco']){
+   const v=String(fields[k]??'').trim();if(!v)continue;
+   const n=Number(v.replace(',','.'));if(!Number.isFinite(n)||n<=0||n>500)throw Error('Informe uma medida positiva válida.');
+   patch[k]=n;
+  }
+  if(!Object.keys(patch).length)throw Error('Informe pelo menos uma medida.');
+  return matches.length?rows.map(x=>x.data===date?{...x,...patch}:x):[...rows,{data:date,...patch}];
+ }
  function drawPanel(){
   const host=$('#mt3Body');if(!host)return;
   const weekly=allSets(7),monthly=allSets(28),records=getHistory().filter(h=>(h.exercises||[]).some(x=>x.sets.length));
@@ -572,7 +584,7 @@ function recoveryAdvice(r={},groups=[]){
   const recovery=read(R,{})[hoje()]||{};
   const currentGroupNames=(getCurrent()[typeof vistaTreino==='number'?vistaTreino:0]?.grupos||[]).map(g=>g.nome);
   const diary=diaryRecovery(),readiness=recoveryAdvice(recoveryContext(recovery,diary),currentGroupNames);
-  const measures=read(M,[]);const lastMeasure=measures[measures.length-1];
+  const measures=read(M,[]);const lastMeasure=Array.isArray(measures)?measures.find(x=>x?.data===hoje()):null;
   const todaySessions=records.filter(h=>h.date===hoje()).length;
   const x=adaptiveRecords.slice().sort((a,b)=>String(b.updatedAt||b.date).localeCompare(String(a.updatedAt||a.date))).slice(0,12);
   const calDone=new Set(records.map(h=>h.date));
@@ -657,7 +669,7 @@ function recoveryAdvice(r={},groups=[]){
       <label>Braço (cm)<input id="mt3Arm" type="number" min="0" step="0.1" value="${esc(lastMeasure?.braco||'')}"></label>
     </div>
     <div class="mt3-actions"><button type="button" id="mt3SaveMeasure">Salvar medidas de hoje</button></div>
-    <small>Registros: ${measures.length}. Anote em condições semelhantes para comparar a evolução.</small>
+    <small>Registros: ${Array.isArray(measures)?measures.length:'indisponíveis'}. Informe somente as medidas de hoje; campos vazios preservam medidas já registradas na data. Consulte a evolução de 30 e 90 dias em Peso corporal e treino integrado.</small>
     <h3>Armazenamento e mídias</h3>
     <div class="mt3-actions"><button type="button" id="mt3Storage">Verificar espaço</button><button type="button" id="mt3Duplicates">Verificar mídias repetidas</button><button type="button" id="mt3MediaLinks">Auditar mídias</button><button type="button" id="mt3Versions">Versões salvas</button></div>
     <div id="mt3StorageResult" class="mt3-note">A verificação é somente leitura: nenhuma foto ou vídeo será excluído.</div>
@@ -708,10 +720,13 @@ function recoveryAdvice(r={},groups=[]){
    save(R,a);salvar();drawPanel();
   });
   $('#mt3SaveMeasure')?.addEventListener('click',()=>{
-   const a=read(M,[]),row={data:hoje(),peso:num($('#mt3Weight').value),cintura:num($('#mt3Waist').value),peito:num($('#mt3Chest').value),braco:num($('#mt3Arm').value)};
-   if(a.some(x=>x.data===row.data)){const i=a.findIndex(x=>x.data===row.data);a[i]=row}
-   else a.push(row);
-   save(M,a);salvar();drawPanel();
+   try{
+    const raw=localStorage.getItem(M),a=raw===null?[]:JSON.parse(raw);
+    const fields={peso:$('#mt3Weight').value,cintura:$('#mt3Waist').value,peito:$('#mt3Chest').value,braco:$('#mt3Arm').value};
+    const next=mergeBodyMeasure(a,hoje(),fields);
+    if(localStorage.getItem(M)!==raw)throw Error('Medidas alteradas em outra aba. Reabra o painel.');
+    save(M,next);sinalizarMudancaDados();drawPanel();status('Medidas de hoje salvas.');
+   }catch(err){status('Medidas não salvas: '+err.message,true)}
   });
   $('#mt3Storage')?.addEventListener('click',checkStorage);
   $('#mt3Duplicates')?.addEventListener('click',checkDuplicates);
