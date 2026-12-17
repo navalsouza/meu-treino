@@ -96,7 +96,7 @@
   ensure(eocd>=0,'Final do ZIP não encontrado: arquivo incompleto ou incompatível');
   ensure(tail.getUint16(eocd+4,true)===0&&tail.getUint16(eocd+6,true)===0,'ZIP dividido não é suportado');
   const count=tail.getUint16(eocd+10,true),dirSize=tail.getUint32(eocd+12,true),dirOffset=tail.getUint32(eocd+16,true);
-  ensure(count<65535&&dirSize<=32*1024*1024&&dirOffset+dirSize<=n-tailLen+eocd,'Diretório ZIP inválido ou ZIP64 não suportado');
+  ensure(tail.getUint16(eocd+8,true)===count&&count>=2&&count<65535&&dirSize<=32*1024*1024&&dirOffset+dirSize===n-tailLen+eocd,'Diretório ZIP inválido ou ZIP64 não suportado');
   const buffer=await file.slice(dirOffset,dirOffset+dirSize).arrayBuffer();
   const dv=new DataView(buffer),entries=new Map();
   let p=0;
@@ -105,19 +105,25 @@
    const method=dv.getUint16(p+10,true),flags=dv.getUint16(p+8,true),crc=dv.getUint32(p+16,true),
     size=dv.getUint32(p+24,true),packed=dv.getUint32(p+20,true),len=dv.getUint16(p+28,true),
     extra=dv.getUint16(p+30,true),comment=dv.getUint16(p+32,true),local=dv.getUint32(p+42,true);
-   ensure(method===0&&!(flags&1),'O ZIP deve estar sem compressão e sem senha, como exportado pelo Meu Treino');
+   ensure(method===0&&(flags&~0x0800)===0,'O ZIP deve estar sem compressão e sem senha, como exportado pelo Meu Treino');
    ensure(size===packed&&p+46+len+extra+comment<=dv.byteLength,'Entrada ZIP inconsistente');
    const name=decoder.decode(new Uint8Array(buffer,p+46,len));
    ensure(!entries.has(name),'Arquivo duplicado dentro do ZIP: '+name);
-   entries.set(name,{name,size,crc,local});p+=46+len+extra+comment;
+   ensure(local+30<=dirOffset,'Cabeçalho local fora dos limites do ZIP');
+   entries.set(name,{name,size,crc,local,flags});p+=46+len+extra+comment;
   }
-  ensure(entries.size===count,'Contagem do ZIP inválida');
+  ensure(entries.size===count&&p===dv.byteLength,'Contagem do ZIP inválida');
+  const ranges=[];
   async function extract(name){
    const meta=entries.get(name);ensure(meta,'Arquivo ausente: '+name);
    const header=new DataView(await file.slice(meta.local,meta.local+30).arrayBuffer());
    ensure(header.byteLength===30&&header.getUint32(0,true)===0x04034B50,'Cabeçalho local ZIP inválido');
-   const offset=meta.local+30+header.getUint16(26,true)+header.getUint16(28,true);
+   const len=header.getUint16(26,true),extra=header.getUint16(28,true);
+   const offset=meta.local+30+len+extra;
+   ensure(header.getUint16(6,true)===meta.flags&&header.getUint16(8,true)===0&&header.getUint32(14,true)===meta.crc&&header.getUint32(18,true)===meta.size&&header.getUint32(22,true)===meta.size,'Cabeçalho local diverge do diretório ZIP');
    ensure(offset+meta.size<=dirOffset,'Dados de mídia fora dos limites do ZIP');
+   ensure(decoder.decode(await file.slice(meta.local+30,meta.local+30+len).arrayBuffer())===name,'Nome local diverge do diretório ZIP');
+   ranges.push([meta.local,offset+meta.size]);
    const blob=file.slice(offset,offset+meta.size);
    ensure(await crcBlob(blob)===meta.crc,'Falha na integridade do arquivo '+name);
    return blob;
@@ -128,10 +134,10 @@
    'Formato ZIP não reconhecido como backup do Meu Treino');
   ensure(treino?.formato==='meu-treino-backup'&&treino.versao===1&&Array.isArray(treino.midias)&&!treino.midias.length,
    'Dados principais do ZIP inválidos');
-  ensure(manifest.midias.length<=count-2,'Manifesto declara mídias demais');
+  ensure(manifest.midias.length===count-2,'Manifesto não corresponde à quantidade de arquivos ZIP');
   const seen=new Set(),midias=[];
   for(const [i,m] of manifest.midias.entries()){
-   ensure(m&&typeof m.id==='string'&&m.id.length>0&&m.path===idPath(m.id)&&!seen.has(m.id),
+   ensure(m&&typeof m.id==='string'&&m.id.length>0&&m.id.length<1000&&m.path===idPath(m.id)&&!seen.has(m.id)&&Number.isSafeInteger(m.size)&&m.size>=0&&typeof m.mime==='string',
     'Identificação de mídia inválida no ZIP');
    seen.add(m.id);
    const payload=await extract(m.path);
@@ -139,6 +145,8 @@
    midias.push({id:m.id,blob:new Blob([payload],{type:m.mime||'application/octet-stream'})});
    if(progress)progress({stage:'verificando',done:i+1,total:manifest.midias.length,name:m.id});
   }
+  ranges.sort((a,b)=>a[0]-b[0]);
+  ensure(ranges.every((r,i)=>i===0?r[0]===0:r[0]===ranges[i-1][1])&&ranges[ranges.length-1][1]===dirOffset,'Arquivos ZIP sobrepostos ou dados não declarados');
   return {treino,midias};
  }
  global.MeuTreinoZip={criar,ler,versao:2};
