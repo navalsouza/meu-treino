@@ -134,3 +134,34 @@ console.log('SIA: reconhecimento, encaminhamento, atalhos e rejeição de format
  assert.match(coach,/Assistente de treino · hoje/);
  console.log('Assistente: recuperação incompleta, corrida, progressão por opção e sessão em andamento; nenhuma alteração nos registros.');
 }
+
+{
+ const zip=read('backup-zip.js'),c={window:{},Blob,TextEncoder,TextDecoder};
+ vm.runInNewContext(zip,c);
+ const storage={treino_cascata_timer_v1:'[]',mt3_diario_v1:'[]'};
+ const media=[{id:'foto-ficticia',blob:new Blob([new Uint8Array([1,2,3,4])],{type:'image/png'})},{id:'video-ficticio',blob:new Blob([new Uint8Array([5,6,7,8])],{type:'video/mp4'})}];
+ const backup=await c.window.MeuTreinoZip.criar(storage,media),parsed=await c.window.MeuTreinoZip.ler(backup.blob);
+ assert.equal(backup.arquivos,2);assert.equal(JSON.stringify(parsed.treino.armazenamento),JSON.stringify(storage));
+ assert.deepEqual(Array.from(parsed.midias,x=>x.id),media.map(x=>x.id));
+ for(let i=0;i<media.length;i++){assert.equal(parsed.midias[i].blob.type,media[i].blob.type);assert.deepEqual(new Uint8Array(await parsed.midias[i].blob.arrayBuffer()),new Uint8Array(await media[i].blob.arrayBuffer()))}
+ const bytes=new Uint8Array(await backup.blob.arrayBuffer());
+ const change=async (fn,pattern)=>{const bad=bytes.slice();fn(bad,new DataView(bad.buffer));await assert.rejects(()=>c.window.MeuTreinoZip.ler(new Blob([bad])),pattern)};
+ await change((a,d)=>{a[30]^=1},/Nome local diverge/);
+ await change((a,d)=>{d.setUint32(14,d.getUint32(14,true)^1,true)},/Cabeçalho local diverge/);
+ await change((a,d)=>{a[30+d.getUint16(26,true)]^=1},/integridade/);
+ await change((a,d)=>{d.setUint16(a.length-22+8,1,true)},/Diretório ZIP inválido/);
+ await assert.rejects(()=>c.window.MeuTreinoZip.ler(backup.blob.slice(0,-5)),/Final do ZIP/);
+ await assert.rejects(()=>c.window.MeuTreinoZip.criar(storage,[media[0],media[0]]),/duplicado/);
+ const app=read('app.js'),a=app.indexOf('async function lerTodasAsMidias()'),b=app.indexOf('function blobEmBase64(',a);
+ const local={window:{indexedDB:{}},midiaSomenteLocal:true,Blob,FOTO_LOCAL_PREFIX:'photo_',chavesMidiaLocal:()=>['photo_demo'],localStorage:{getItem:()=> 'fictional'},dataUrlEmBlob:()=>media[0].blob};
+ vm.runInNewContext(app.slice(a,b),local);
+ await assert.rejects(()=>local.lerTodasAsMidias(),/backup parcial/);
+ local.midiaSomenteLocal=false;local.bancoFotos=async()=>{throw Error('simulação de falha')};
+ await assert.rejects(()=>local.lerTodasAsMidias(),/conferir todas as mídias/);
+ local.window={};local.midiaSomenteLocal=true;
+ assert.equal((await local.lerTodasAsMidias()).length,1);
+ local.dataUrlEmBlob=()=>{throw Error('dados inválidos')};await assert.rejects(()=>local.lerTodasAsMidias(),/Imagem local inválida/);
+ assert.match(app,/Nenhum modo alternativo será aplicado/);
+ assert.match(app,/preparados.push\(\[FOTO_LOCAL_PREFIX\+id,await blobEmBase64\(blob\)\]\)/);
+ console.log('Backup: ZIP com mídias binárias fictícias, CRC32, cabeçalhos, arquivo truncado, duplicatas e bloqueio de leitura parcial.');
+}
