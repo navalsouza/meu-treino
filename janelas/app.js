@@ -1675,19 +1675,26 @@ function chavesDoTreino(){
 }
 async function lerTodasAsMidias(){
  const mapa=new Map();
- if(!midiaSomenteLocal){
+ // Never treat an inaccessible IndexedDB as an empty collection.
+ if(midiaSomenteLocal&&'indexedDB' in window)throw Error('Banco de mídias indisponível. Reabra o aplicativo antes de exportar, sincronizar ou restaurar; não será criado um backup parcial.');
+ if(!midiaSomenteLocal&&'indexedDB' in window){
   try{
    const db=await bancoFotos();const lista=await new Promise((resolve,reject)=>{
     const tx=db.transaction(FOTO_STORE,'readonly'),req=tx.objectStore(FOTO_STORE).openCursor(),items=[];
     req.onsuccess=()=>{const c=req.result;if(c){items.push({id:c.key,blob:c.value});c.continue()}};
-    req.onerror=()=>reject(req.error);tx.oncomplete=()=>resolve(items);tx.onerror=()=>reject(tx.error)
+    req.onerror=()=>reject(req.error);tx.oncomplete=()=>resolve(items);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Leitura interrompida'));
    });
-   for(const item of lista)mapa.set(item.id,item.blob);
-  }catch(err){ativarModoLocal(err)}
+   for(const {id,blob} of lista){
+    if(typeof id!=='string'||!id||!(blob instanceof Blob))throw Error('Registro de mídia inválido.');
+    mapa.set(id,blob);
+   }
+  }catch(err){throw Error('Não foi possível conferir todas as mídias do banco: '+err.message)}
  }
  for(const k of chavesMidiaLocal()){
-  try{const v=localStorage.getItem(k);if(v)mapa.set(k.slice(FOTO_LOCAL_PREFIX.length),dataUrlEmBlob(v))}
-  catch(err){console.warn('Imagem local inválida ignorada no backup:',k,err)}
+  const v=localStorage.getItem(k),id=k.slice(FOTO_LOCAL_PREFIX.length);
+  if(!v||!id)throw Error('Imagem local incompleta. Backup interrompido.');
+  try{mapa.set(id,dataUrlEmBlob(v))}
+  catch(err){throw Error('Imagem local inválida: '+id+'. Backup interrompido.')}
  }
  return [...mapa.entries()].map(([id,blob])=>({id,blob}));
 }
@@ -1777,15 +1784,15 @@ async function gravarMidiasBackup(midias){
    });
    for(const k of chavesMidiaLocal())localStorage.removeItem(k);
    return;
-  }catch(err){ativarModoLocal(err)}
+  }catch(err){throw Error('Falha na transação de mídias. Nenhum modo alternativo será aplicado: '+err.message)}
  }
+ if('indexedDB' in window)throw Error('Banco de mídias indisponível. Restauração interrompida para preservar os arquivos existentes.');
  // No modo local não é possível restaurar vídeos ou bibliotecas gigantes.
  // Validar e compactar tudo ANTES de apagar os arquivos antigos.
  const preparados=[];
  for(const {id,blob} of midias){
   if(!blob.type.startsWith('image/'))throw new Error('Este backup contém vídeos: não é possível restaurá-los em content://. Abra o app por HTTPS. Nenhum registro foi substituído.');
-  const reduzido=await otimizarFotoLocal(blob,1100,.76);
-  preparados.push([FOTO_LOCAL_PREFIX+id,await blobEmBase64(reduzido)]);
+  preparados.push([FOTO_LOCAL_PREFIX+id,await blobEmBase64(blob)]);
  }
  const soma=preparados.reduce((s,[_k,v])=>s+v.length,0);
  if(soma>4_000_000)throw new Error('O backup tem mais imagens do que este modo local comporta. Abra o aplicativo por HTTPS para restaurar todas as imagens. Nenhum registro foi substituído.');
