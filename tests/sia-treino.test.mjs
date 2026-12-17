@@ -165,3 +165,30 @@ console.log('SIA: reconhecimento, encaminhamento, atalhos e rejeição de format
  assert.match(app,/preparados.push\(\[FOTO_LOCAL_PREFIX\+id,await blobEmBase64\(blob\)\]\)/);
  console.log('Backup: ZIP com mídias binárias fictícias, CRC32, cabeçalhos, arquivo truncado, duplicatas e bloqueio de leitura parcial.');
 }
+
+{
+ const drive=read('drive-sync.js'),a=drive.indexOf('  function validateMediaManifest('),b=drive.indexOf('  async function getRemoteState(',a);
+ assert.ok(a>=0&&b>a);
+ const c={};vm.runInNewContext(drive.slice(a,b),c);
+ const media={id:'foto-ficticia',fileId:'id-ficticio',mimeType:'image/png',size:4,sha256:'a'.repeat(64)};
+ assert.equal(c.validateMediaManifest([media]).length,1);
+ assert.throws(()=>c.validateMediaManifest([media,media]),/duplicado/);
+ assert.throws(()=>c.validateMediaManifest([{...media,sha256:'bad'}]),/incompleto/);
+ assert.throws(()=>c.validateMediaManifest([{...media,size:-1}]),/incompleto/);
+ const remote={file:{id:'estado',modifiedTime:'2026-12-17T12:00:00Z'},data:{midias:[media]}};
+ assert.equal(c.sameRemote(null,null),true);assert.equal(c.sameRemote(remote,JSON.parse(JSON.stringify(remote))),true);
+ assert.equal(c.sameRemote(remote,{...remote,data:{midias:[]}}),false);
+ assert.equal(c.sameRemote(remote,{...remote,file:{...remote.file,modifiedTime:'new'}}),false);
+ assert.doesNotThrow(()=>c.checkSyncBase(null,{},null,false));
+ assert.throws(()=>c.checkSyncBase(null,{},null,true),/referência/);
+ assert.throws(()=>c.checkSyncBase(null,{snapshotId:'estado'},null,false),/referência/);
+ assert.throws(()=>c.checkSyncBase(remote,{},null,false),/Versão diferente/);
+ assert.throws(()=>c.checkSyncBase(remote,{snapshotId:'outro'},remote.file.modifiedTime,true),/Versão diferente/);
+ assert.doesNotThrow(()=>c.checkSyncBase(remote,{snapshotId:'estado'},remote.file.modifiedTime,true));
+ assert.match(drive,/name='midia-v2-'\+crypto.randomUUID\(\)/);
+ assert.match(drive,/sameRemote\(remote,await getRemoteState\(\)\)/);
+ assert.match(drive,/confirmed.file.id!==response.id/);
+ assert.match(drive,/await restaurarBackup\(archive.blob\)/);
+ assert.match(drive,/blob.size!==media.size\|\|await byteHash\(blob\)/);
+ console.log('Drive: manifesto validado, referência remota obrigatória, mídia com novo identificador, conferência antes/depois e restauração ZIP sem Base64.');
+}
