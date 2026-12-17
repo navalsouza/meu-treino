@@ -49,3 +49,30 @@ console.log('SIA: reconhecimento, encaminhamento, atalhos e rejeição de format
  history.push(session('2026-12-17',0,false));assert.equal(c.consultProgress(f,e,0).ready,false);
  console.log('Progressão: sessões encerradas, metas fixas e faixas, RIR ausente, séries incompletas, alternativas e volume por sessão; sem alterar histórico.');
 }
+
+{
+ const coach=read('coach.js'),a=coach.indexOf('function recentRuns('),b=coach.indexOf(' function comparativoSessao(',a);
+ assert.ok(a>=0&&b>a);
+ const c={norm:v=>String(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()};vm.runInNewContext(coach.slice(a,b),c);
+ const now=new Date('2026-12-17T20:00:00').getTime();
+ const entry=(id,date,at,seconds,km,intensity)=>({id,type:'corrida',date,at,seconds,km,intensity});
+ const diary=[entry('old','2026-12-16','18:00',3600,10,'forte'),entry('recent','2026-12-16','20:30',3600,10,'moderada'),entry('today','2026-12-17','08:00',1800,5,''),entry('unknown','2026-12-17','',1800,5,'forte'),entry('incomplete','2026-12-17','12:00',null,4,'forte'),entry('future','2026-12-17','22:00',3600,10,'forte'),entry('ongoing','2026-12-17','19:50',3600,10,'forte'),{...entry('gym','2026-12-17','08:00',1800,5,'forte'),type:'musculacao'}];
+ diary.push({...diary[1]});
+ const before=JSON.stringify(diary),r=c.recentRuns(diary,now);
+ assert.deepEqual(Array.from(r.known,x=>x.id),['recent','today']);
+ assert.deepEqual(Array.from(r.uncertain,x=>x.id),['unknown','incomplete','ongoing']);
+ assert.equal(r.km,15);assert.equal(r.seconds,5400);assert.equal(r.intensity,'moderada');assert.equal(JSON.stringify(diary),before);
+ const manual={energia:4,sono:4,dor:1,corrida:'leve',km:2};
+ const context=c.recoveryContext(manual,r);
+ assert.equal(context.corrida,'moderada');assert.equal(context.km,2);assert.equal(manual.corrida,'leve');
+ assert.match(c.recoveryAdvice(context,['Quadríceps']),/corrida recente antes do treino de pernas/);
+ assert.equal(c.recoveryContext({...manual,corrida:'forte'},r).corrida,'forte');
+ const unknown=c.recentRuns([diary[2]],now);
+ assert.equal(unknown.intensity,'');assert.match(c.recoveryAdvice(c.recoveryContext({},unknown),['Pernas']),/Confira o esforço percebido/);
+ assert.equal(c.recentRuns(null,now).available,false);
+ assert.equal(c.recentRuns([],now).known.length,0);
+ assert.match(coach,/recoveryContext\(read\(R,\{\}\)\[hoje\(\)\]\|\|\{\},diaryRecovery\(\)\)/);
+ assert.match(diaryJS(),/meu-treino-diario-alterado/);
+ function diaryJS(){return read('diary.js')}
+ console.log('Corrida e recuperação: janela de 24h, registros incompletos, duplicatas, intensidade percebida, comparação manual e preservação do diário.');
+}
