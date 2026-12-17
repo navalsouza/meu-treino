@@ -353,3 +353,6 @@ button,input,textarea{font-family:inherit}button{touch-action:manipulation}
 #wtSummary p,#wtHistory p{font-size:13px;margin:5px 0}
 #wtStatus{font-size:12px;margin:0}
 #wtStatus:empty{display:none}
+
+/* SIA — atalhos globais sem alterar fichas e registros. */
+.sia-top-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;justify-content:flex-end;min-width:0}#siaMenu{position:relative;z-index:5}#siaMenu>summary{cursor:pointer;list-style:none;border:1px solid #426183;border-radius:10px;padding:9px 13px;background:#203752;color:#e8f1fc;font-size:13px;font-weight:700}#siaMenu>summary::-webkit-details-marker{display:none}#siaMenu>summary:focus-visible{outline:2px solid #93c5fd;outline-offset:2px}.sia-menu-items{position:absolute;top:calc(100% + 6px);right:0;width:min(235px,85vw);display:grid;gap:5px;background:#111d30;border:1px solid #344a66;padding:7px;border-radius:11px;box-shadow:0 8px 25px #0005}.sia-menu-items button{width:100%;text-align:left;font-size:13px}#siaMenu:not([open]) .sia-menu-items{display:none}#siaStatus{padding:9px 12px;margin:8px 0;background:#15263c;border:1px solid #344a66;border-radius:9px;color:#c3d9f8;font-size:13px;overflow-wrap:anywhere}#siaStatus[hidden],#siaFile[hidden]{display:none!important}@media(max-width:430px){.sia-top-actions{justify-content:flex-start}.sia-menu-items{left:0;right:auto}}
