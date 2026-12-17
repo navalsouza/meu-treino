@@ -19,6 +19,7 @@
  function saveDiary(items){
   localStorage.setItem(KEY,JSON.stringify(items));
   try{window.dispatchEvent(new Event('meu-treino-dados-alterados'))}catch(err){console.warn('Diário salvo localmente; sinalização de sincronização indisponível',err)}
+  try{window.dispatchEvent(new Event('meu-treino-diario-alterado'))}catch(err){console.warn('Diário salvo; painel de recuperação indisponível',err)}
  }
  function optionalNumber(v,label,min,max,integer=false){
   if(v==null||String(v).trim()==='')return null;

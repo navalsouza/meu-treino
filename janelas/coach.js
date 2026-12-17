@@ -287,7 +287,7 @@ function restAdvice(f,e,ai=0){
  const existing=typeof descansoDaOpcao==='function'?descansoDaOpcao(e,op.nome,group,ai):{series:Number(e.desc)||120,troca:Number(e.descTroca)||90};
  let bump=0;
  const notes=[];
- const rec=read(R,{})[hoje()]||{};
+ const rec=recoveryContext(read(R,{})[hoje()]||{},diaryRecovery());
  if(Number(rec.energia)>0&&Number(rec.energia)<=2||Number(rec.sono)>0&&Number(rec.sono)<=2||Number(rec.dor)>=4){bump+=30;notes.push('recuperação limitada')}
  const legs=/quadriceps|posterior|gluteo|perna|panturrilha|adutor|abdutor/.test(norm(group));
  if(legs&&(rec.corrida==='forte'||rec.corrida==='moderada')){bump+=30;notes.push('corrida recente antes de pernas')}
@@ -469,8 +469,46 @@ function renderMuscleHeatmap(){
   const simpl=f.slice(0,5);
   return group.includes(simpl)||name.includes(simpl);
  }
+// Read the diary without altering it. Missing time or effort is not estimated.
+function recentRuns(entries,now=Date.now()){
+ const limit=now-86400000, known=[],uncertain=[],seen=new Set();
+ if(!Array.isArray(entries))return {known,uncertain,km:0,seconds:0,intensity:'',available:false};
+ const today=new Date(now),yesterday=new Date(now-86400000);
+ const day=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+ for(const e of entries){
+  if(!e||e.type!=='corrida'||typeof e.id!=='string'||seen.has(e.id)||typeof e.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(e.date))continue;
+  seen.add(e.id);
+  if(e.date>day(today))continue;
+  const validTime=typeof e.at==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(e.at);
+  const seconds=typeof e.seconds==='number'&&Number.isFinite(e.seconds)&&e.seconds>0?e.seconds:null;
+  const km=typeof e.km==='number'&&Number.isFinite(e.km)&&e.km>0?e.km:null;
+  const intensity=['leve','moderada','forte'].includes(e.intensity)?e.intensity:'';
+  // Use the diary's editable date/time; do not silently override it with imported metadata.
+  const start=validTime?new Date(e.date+'T'+e.at+':00').getTime():NaN;
+  const item={id:e.id,date:e.date,km,seconds,intensity};
+  if(!Number.isFinite(start)){if(e.date>=day(yesterday))uncertain.push(item);continue}
+  if(start>now)continue;
+  if(seconds===null){if(start>=limit)uncertain.push(item);continue}
+  const end=start+seconds*1000;
+  if(end>now){uncertain.push(item);continue}
+  if(end>=limit)known.push(item);
+ }
+ const rank={leve:1,moderada:2,forte:3};
+ const intensity=known.reduce((best,e)=>rank[e.intensity]>(rank[best]||0)?e.intensity:best,'');
+ return {known,uncertain,km:known.reduce((n,e)=>n+(e.km||0),0),seconds:known.reduce((n,e)=>n+(e.seconds||0),0),intensity,available:true};
+}
+function diaryRecovery(now=Date.now()){
+ try{const raw=localStorage.getItem(DIARY);return recentRuns(raw===null?[]:JSON.parse(raw),now)}
+ catch{return recentRuns(null,now)}
+}
+function recoveryContext(r,diary){
+ const rank={nao:0,leve:1,moderada:2,forte:3};
+ const recorded=Object.prototype.hasOwnProperty.call(rank,r.corrida)?r.corrida:'';
+ const run=(rank[diary.intensity]||0)>(rank[recorded]||0)?diary.intensity:recorded;
+ return {...r,corrida:run,diaryRecent:diary.known.length,diaryUncertain:diary.uncertain.length,diaryAvailable:diary.available};
+}
 function recoveryAdvice(r={},groups=[]){
- if(!r.energia&&!r.sono&&!r.dor&&!r.corrida)return 'Registre energia, sono, dor muscular e eventual corrida. Esses dados servem como contexto, não como diagnóstico.';
+ if(!r.energia&&!r.sono&&!r.dor&&!r.corrida&&!r.diaryRecent&&!r.diaryUncertain)return 'Registre energia, sono, dor muscular e eventual corrida. Esses dados servem como contexto, não como diagnóstico.';
  const energy=Number(r.energia)||3,sleep=Number(r.sono)||3,soreness=Number(r.dor)||1;
  const run=r.corrida||'nao';
  const legs=groups.some(g=>/quadriceps|posterior|perna|gluteo|panturrilha|adutor|abdutor/.test(norm(g)));
@@ -483,6 +521,7 @@ function recoveryAdvice(r={},groups=[]){
  if(reasons.length){
   return 'Recuperação merece atenção ('+reasons.join(', ')+'). Considere menos séries exigentes, técnica mais conservadora e/ou descansos maiores; observe a evolução.';
  }
+ if((r.diaryRecent||r.diaryUncertain)&&!['leve','moderada','forte'].includes(run))return 'Há corridas recentes ou com horário/duração incompletos no diário. Confira o esforço percebido e a recuperação antes de progredir.';
  if(run==='leve')return 'Corrida leve registrada. Verifique como as pernas respondem antes de aumentar carga ou volume.';
  return 'Sem sinais relevantes de recuperação limitada nos registros informados. Continue observando desempenho, esforço e técnica.';
 }
@@ -532,7 +571,7 @@ function recoveryAdvice(r={},groups=[]){
   const focusDone=currentPhase?weekly.filter(x=>contaFoco(x,currentPhase.focus)).length:0;
   const recovery=read(R,{})[hoje()]||{};
   const currentGroupNames=(getCurrent()[typeof vistaTreino==='number'?vistaTreino:0]?.grupos||[]).map(g=>g.nome);
-  const readiness=recoveryAdvice(recovery,currentGroupNames);
+  const diary=diaryRecovery(),readiness=recoveryAdvice(recoveryContext(recovery,diary),currentGroupNames);
   const measures=read(M,[]);const lastMeasure=measures[measures.length-1];
   const todaySessions=records.filter(h=>h.date===hoje()).length;
   const x=adaptiveRecords.slice().sort((a,b)=>String(b.updatedAt||b.date).localeCompare(String(a.updatedAt||a.date))).slice(0,12);
@@ -596,6 +635,8 @@ function recoveryAdvice(r={},groups=[]){
     <label>Meta semanal de séries (opcional)<input type="number" id="mt3Target" min="1" max="40" step="1" placeholder="Defina conforme sua recuperação" value="${esc(currentPhase?.target||'')}"></label>
     <div class="mt3-actions"><button type="button" id="mt3StartPhase">${currentPhase?'Reiniciar fase':'Iniciar fase'}</button><button type="button" id="mt3EndPhase" ${!currentPhase?'disabled':''}>Encerrar fase</button></div>
     <div class="mt3-note">${currentPhase?`Foco: <b>${esc(currentPhase.focus)}</b> · Dia ${phaseDays+1} de ${currentPhase.weeks*7}. Séries estimadas para o foco nos últimos 7 dias: ${focusDone}${currentPhase.target?' / '+esc(currentPhase.target):''}. Observe também sua recuperação.`:'Sem fase ativa. Você pode continuar suas fichas normalmente.'}</div>
+    <h3>Corrida e recuperação · últimas 24h</h3>
+    <div class="mt3-note">${!diary.available?'Diário indisponível; confira seus registros.':diary.known.length?`${diary.known.length} corrida(s) com término estimado dentro da janela · ${money(diary.km)} km registrados · ${money(diary.seconds/60)} min registrados. Intensidade percebida mais alta informada: ${esc(diary.intensity||'não informada')}.`:'Nenhuma corrida com horário e duração confirmáveis nesta janela.'}${diary.uncertain.length?`<p>${diary.uncertain.length} registro(s) sem horário/duração suficiente ou ainda em andamento. Não incluídos nos totais.</p>`:''}<small>Leitura do diário, sem duplicar atividades ou alterar a recuperação manual. Totais parciais quando houver campos ausentes; intensidade não inferida pelo pace ou FC.</small></div>
     <h3>Recuperação de hoje</h3>
     <div class="mt3-grid">
       <label>Energia<select id="mt3Energy">${[1,2,3,4,5].map(n=>`<option value="${n}" ${Number(recovery.energia||3)===n?'selected':''}>${n}/5</option>`).join('')}</select></label>
@@ -1173,6 +1214,7 @@ async function auditMediaLinks(){
    return oldAdvance?.call(this,event);
   };
  }
+ window.addEventListener('meu-treino-diario-alterado',()=>{try{if($('#mt3Painel')?.open)drawPanel()}catch(err){console.warn('Painel de recuperação indisponível',err)}});
  window.addEventListener('meu-treino-restaurado',()=>{
   try{migrarHistorico();ensureIds();drawPanel()}catch(err){console.warn('Migração após restauração não concluída',err)}
  });
