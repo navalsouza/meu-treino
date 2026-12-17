@@ -50,6 +50,37 @@ function morningTrend(all,date,days=7){
  const a=[...m.values()].sort((x,y)=>x.date.localeCompare(y.date));
  return {count:a.length,avg:a.length?a.reduce((n,x)=>n+x.kg,0)/a.length:null,points:a};
 }
+// Compare recorded values, never estimate body composition or fill missing days.
+function bodyTrend(weights,measures,end,days){
+ if(!validDate(end)||![30,90].includes(days))throw Error('Período inválido.');
+ if(!Array.isArray(weights)||!Array.isArray(measures))throw Error('Histórico inválido.');
+ const start=new Date(end+'T12:00:00');start.setDate(start.getDate()-days+1);
+ const low=dateLocal(start),inPeriod=d=>validDate(d)&&d>=low&&d<=end;
+ const morning=morningTrend(weights.filter(e=>e&&inPeriod(e.date)&&Number.isFinite(e.kg)&&e.kg>0&&typeof e.at==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(e.at)),end,days).points;
+ const summarize=points=>{
+  const first=points[0]||null,last=points[points.length-1]||null;
+  return {count:points.length,first,last,delta:points.length>=2?last.value-first.value:null,points};
+ };
+ const fields=['peso','cintura','peito','braco'],out={};
+ for(const key of fields){
+  const byDay=new Map(),ambiguous=new Set();
+  for(const row of measures){
+   if(!row||!inPeriod(row.data)||!Number.isFinite(Number(row[key]))||Number(row[key])<=0)continue;
+   const value=Number(row[key]);
+   if(byDay.has(row.data)&&byDay.get(row.data)!==value)ambiguous.add(row.data);
+   else byDay.set(row.data,value);
+  }
+  const points=[...byDay].filter(([date])=>!ambiguous.has(date)).sort((a,b)=>a[0].localeCompare(b[0])).map(([date,value])=>({date,value}));
+  out[key]={...summarize(points),ambiguous:ambiguous.size};
+ }
+ return {days,start:low,end,morning:summarize(morning.map(e=>({date:e.date,value:e.kg}))),measures:out};
+}
+function bodyTrendHTML(trend){
+ const rows=[['Peso ao acordar','kg',trend.morning],['Peso nas medidas','kg',trend.measures.peso],['Cintura','cm',trend.measures.cintura],['Peito','cm',trend.measures.peito],['Braço','cm',trend.measures.braco]];
+ return '<p class="diary-notes">'+labelDate(trend.start)+' a '+labelDate(trend.end)+' · primeira e última observações disponíveis no período.</p>'+
+ rows.map(([name,unit,r])=>'<div class="diary-entry"><b>'+name+'</b><p>'+(r.count?fmt(r.first.value)+' '+unit+' ('+labelDate(r.first.date)+')'+(r.count>1?' → '+fmt(r.last.value)+' '+unit+' ('+labelDate(r.last.date)+') · variação '+signed(r.delta)+' '+unit:' · sem segunda observação'):'Sem registros válidos')+'</p><small>'+r.count+' dia(s) com dados'+(r.ambiguous?' · '+r.ambiguous+' dia(s) com medidas conflitantes, excluídos desta comparação':'')+'</small></div>').join('')+
+ '<small>Pesagens ao acordar e pesos das medidas corporais são séries separadas. Não somamos nem inferimos perda de gordura, ganho muscular ou medidas ausentes. Compare condições semelhantes de medição.</small>';
+}
 function mount(){
  if($('#mtWeights'))return;const diary=$('#mtDiary');if(!diary)return;
  const box=document.createElement('details');box.id='mtWeights';box.className='diary-wrap';
@@ -58,7 +89,7 @@ function mount(){
  '<form id="wtForm" hidden><div class="diary-grid"><label>Data<input type="date" id="wtDate" required></label><label>Hora<input type="time" id="wtAt" required></label><label>Peso (kg)<input type="number" id="wtKg" min="20" max="500" step="0.001" inputmode="decimal" required></label><label>Momento<select id="wtWhen">'+Object.entries(labels).map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('')+'</select></label></div>'+
  '<div id="wtContextBox" hidden><label>Treino<select id="wtContext">'+Object.entries(contexts).map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('')+'</select></label><label>Vincular a uma atividade já registrada (opcional)<select id="wtActivity"></select></label><small>Se ainda não registrou o treino, deixe sem vínculo. Você poderá vincular depois ao editar. Para musculação seguida de corrida, escolha treino combinado.</small></div>'+
  '<label>Observações (opcional)<textarea id="wtNotes" rows="2" maxlength="1500" placeholder="Roupa, alimentação, água, condições da pesagem"></textarea></label><div class="diary-top"><button type="submit">Salvar peso</button><button type="button" id="wtCancel" class="alt">Cancelar</button></div></form>'+
- '<p id="wtStatus" role="status"></p><label>Dia para análise integrada<input type="date" id="wtDay"></label><div id="wtSummary"></div><div id="wtHistory"></div></div>';
+ '<p id="wtStatus" role="status"></p><label>Dia para análise integrada<input type="date" id="wtDay"></label><div id="wtSummary"></div><h3>Evolução corporal</h3><label>Período de comparação<select id="wtTrendDays"><option value="30">30 dias</option><option value="90">90 dias</option></select></label><div id="wtBodyTrend" aria-live="polite"></div><div id="wtHistory"></div></div>';
  diary.parentNode.insertBefore(box,diary.nextSibling);
  const form=$('#wtForm');let editing=null;
  const val=id=>$('#wt'+id).value;
@@ -84,6 +115,7 @@ function mount(){
    '<small>Variação imediata de massa corporal não equivale a gordura perdida nem mede sozinha desidratação. Alimentos, bebidas, suor, urina, roupa e balança influenciam. Não é recomendação para restringir líquidos.</small>'+
    '<h3>Tendência ao acordar · 7 dias</h3><div class="diary-grid diary-totals"><div><small>Média atual ('+trend.count+' dias)</small><b>'+fmt(trend.avg)+' kg</b></div><div><small>Semana anterior ('+prev.count+' dias)</small><b>'+fmt(prev.avg)+' kg</b></div></div>'+(trend.avg!=null&&prev.avg!=null?'<p>Diferença das médias: '+signed(trend.avg-prev.avg)+' kg ('+signed(100*(trend.avg-prev.avg)/prev.avg)+'%)</p>':'')+trendChart+'<small>Somente primeira pesagem ao acordar de cada dia; outras pesagens não entram na média.</small>'+
    '<h3>Atividades do dia</h3>'+(acts.length?acts.map(e=>'<div class="diary-lap">'+esc(e.label)+(e.type==='musculacao'&&e.series!=null?' · '+e.series+' séries':'')+(e.type==='corrida'&&e.seconds?' · '+fmt(e.seconds/60,1)+' min':'')+'</div>').join(''):'<small>Nenhum treino registrado nesta data.</small>');
+   try{$('#wtBodyTrend').innerHTML=bodyTrendHTML(bodyTrend(all,read('mt3_medidas_v1'),date,Number(val('TrendDays'))))}catch(err){$('#wtBodyTrend').textContent='Evolução indisponível: '+err.message;}
    const host=$('#wtHistory');host.replaceChildren();
    const title=document.createElement('h3');title.textContent='Pesagens do dia';host.appendChild(title);
    for(const e of rows){const line=document.createElement('div');line.className='diary-entry';line.innerHTML='<b>'+e.at+' · '+fmt(e.kg)+' kg</b><p>'+esc(labels[e.when])+(e.context?' · '+esc(contexts[e.context]):'')+(e.activityLabel?' · '+esc(e.activityLabel):'')+'</p>'+(e.notes?'<div class="diary-notes">'+esc(e.notes)+'</div>':'')+'<div class="diary-top"><button type="button" class="alt wtEdit">Editar</button><button type="button" class="alt wtDelete">Excluir</button></div>';
@@ -91,7 +123,7 @@ function mount(){
    if(!rows.length){const p=document.createElement('p');p.textContent='Sem pesagens nesta data.';host.appendChild(p)}
   }catch(err){notify(err.message,true)}
  }
- $('#wtDay').max=dateLocal();$('#wtDay').value=dateLocal();$('#wtDay').onchange=render;
+ $('#wtDay').max=dateLocal();$('#wtDay').value=dateLocal();$('#wtDay').onchange=render;$('#wtTrendDays').onchange=render;
  $('#wtNew').onclick=()=>show();$('#wtCancel').onclick=()=>{form.hidden=true;editing=null};$('#wtWhen').onchange=toggle;$('#wtContext').onchange=()=>links();$('#wtDate').onchange=()=>links();
  form.onsubmit=ev=>{ev.preventDefault();try{
   const all=weights(),old=editing?all.find(e=>e.id===editing):null;if(editing&&!old)throw Error('Registro não encontrado.');
