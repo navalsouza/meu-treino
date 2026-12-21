@@ -1250,6 +1250,19 @@ async function auditMediaLinks(){
  };
  try{captureCompleted()}catch(err){console.warn('Histórico protegido contra sobrescrita',err)}
  try{decorate()}catch(err){console.warn('Painel de treino não iniciado',err)}
+ // Visão somente leitura da última sessão encerrada de hoje, para as cores da ficha.
+ window.MeuTreinoResultadosDeHoje=()=>{
+  const resultados=new Map();
+  try{
+   const data=hoje();
+   for(const h of getHistory())if(h.date===data&&h.finishedAt&&h.adaptacao?.previstas>0){
+    const anterior=resultados.get(h.fichaUid);
+    if(!anterior||h.finishedAt>=anterior.hora)resultados.set(h.fichaUid,{...h.adaptacao,hora:h.finishedAt});
+   }
+  }catch(err){console.warn('Estado de treinos encerrados indisponível',err)}
+  return resultados;
+ };
+ if(typeof atualizarProgressoTreino==='function')atualizarProgressoTreino();
  const advance=$('#avancarTreino');
  if(advance){
   const oldAdvance=advance.onclick;

@@ -192,3 +192,32 @@ console.log('SIA: reconhecimento, encaminhamento, atalhos e rejeição de format
  assert.match(drive,/blob.size!==media.size\|\|await byteHash\(blob\)/);
  console.log('Drive: manifesto validado, referência remota obrigatória, mídia com novo identificador, conferência antes/depois e restauração ZIP sem Base64.');
 }
+
+{
+ const app=read('app.js'),a=app.indexOf('function puladasDaSessao('),b=app.indexOf('const ROTULO_PROGRESSO=',a);
+ assert.ok(a>=0&&b>a);
+ const ctx={dataLocal:()=> '2026-12-21',prioridadeExercicio:()=> 'livre'};
+ vm.runInNewContext(app.slice(a,b),ctx);
+ const ex=(ok,extra={})=>({series:ok.length,sessaoData:'2026-12-21',sets:ok.map(ok=>({ok})),...extra});
+ const remada=ex([true,true]),puxada=ex([false]),rosca=ex([false]),crunch=ex([false]);
+ const ficha={grupos:[{ex:[remada,puxada]},{ex:[rosca]},{ex:[]},{ex:[crunch]}]};
+ const alvo=(g,e)=>{const v=ctx.alvoAposExercicio(ficha,g,e);return v&&[v.gi,v.ei]};
+ const estado=xs=>ctx.estadoProgresso(xs.map(x=>ctx.resumoAdaptativoExercicio(x)),true);
+ assert.deepEqual(alvo(0,0),[0,1]);assert.equal(estado([remada,puxada]),'pendente');
+ puxada.sets[0].ok=true;
+ assert.deepEqual(alvo(0,1),[1,0]);assert.equal(estado([remada,puxada]),'concluido');
+ rosca.sets[0].ok=true;
+ assert.deepEqual(alvo(1,0),[3,0]);assert.equal(ctx.estadoProgresso([],true),'neutro');
+ crunch.sets[0].ok=true;
+ assert.equal(alvo(3,0),null);assert.equal(estado([remada,puxada,rosca,crunch]),'concluido');
+ remada.sets[0].ok=false;
+ assert.deepEqual(alvo(3,0),[0,0]);assert.equal(estado([remada]),'pendente');
+ remada.adaptacaoSessao={data:'2026-12-21',puladas:{0:'Aparelho indisponível'}};
+ assert.equal(alvo(3,0),null);assert.equal(estado([remada]),'parcial');
+ const alternativa=ex([true,false],{opcaoAtiva:1,registrosOpcoes:{0:{sets:[{ok:true},{ok:false}]}}});
+ assert.equal(estado([alternativa]),'pendente','A mesma posição em duas abas não deve concluir o exercício');
+ alternativa.registrosOpcoes[0].sets[1].ok=true;
+ assert.equal(estado([alternativa]),'concluido','Posições diferentes em alternativas devem contar juntas');
+ assert.equal(estado([ex([true],{sessaoData:'2026-12-20'})]),'pendente','Série antiga não vale para hoje');
+ console.log('Avanço: respeita a ordem da ficha, grupos vazios, pendências anteriores, alternativas e séries puladas.');
+}
