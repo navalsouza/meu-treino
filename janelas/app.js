@@ -201,6 +201,107 @@ function resumoAdaptativoFicha(ficha){
 function textoResumoFicha(ficha){
  const r=resumoAdaptativoFicha(ficha);return r.realizadas+'/'+r.previstas+' séries'+(r.puladas?' · '+r.puladas+' puladas':'');
 }
+// O avanço segue a ficha aberta e considera posições distintas entre alternativas.
+function alvoAposExercicio(ficha,gi,ei){
+ const grupos=ficha.grupos;
+ for(let passo=0;passo<grupos.length;passo++){
+  const g=(gi+passo)%grupos.length,ex=grupos[g].ex;
+  const inicio=g===gi?ei+1:0;
+  for(let desvio=0;desvio<ex.length;desvio++){
+   const i=(inicio+desvio)%ex.length;
+   if(resumoAdaptativoExercicio(ex[i]).pendentes>0)return {gi:g,ei:i};
+  }
+ }
+ return null;
+}
+function estadoProgresso(itens,ativo,encerrado=false){
+ const comMeta=itens.filter(r=>r.previstas>0);
+ if(!comMeta.length)return 'neutro';
+ if(comMeta.every(r=>r.cobertas>=r.previstas))return 'concluido';
+ if(encerrado||comMeta.every(r=>r.pendentes===0))return 'parcial';
+ return ativo?'pendente':'neutro';
+}
+const ROTULO_PROGRESSO={pendente:'Pendente',concluido:'Concluído',parcial:'Parcial',neutro:''};
+function aplicarProgresso(el,estado,rotulo){
+ el.dataset.progresso=estado;
+ el.setAttribute('aria-label',rotulo+(ROTULO_PROGRESSO[estado]?' · '+ROTULO_PROGRESSO[estado]:''));
+ const selo=el.querySelector('.treino-progresso');
+ if(selo){selo.textContent=ROTULO_PROGRESSO[estado];selo.hidden=!selo.textContent}
+}
+function atualizarProgressoTreino(){
+ const atual=posicaoAtual(),tabs=document.getElementById('treinoTabs').children;
+ const grupos=document.querySelectorAll('#app [data-treino-grupo]');
+ const encerradas=window.MeuTreinoResultadosDeHoje?.()||new Map();
+ for(const [di,ficha] of dados.entries()){
+  const resumo=resumoAdaptativoFicha(ficha);
+  const comProgresso=resumo.realizadas>0||resumo.puladas>0;
+  const anterior=!comProgresso&&di!==atual?encerradas.get(ficha.uid):null;
+  const porEx=new Map((anterior?.itens||[]).map(r=>[r.baseId,r]));
+  const todos=[];
+  for(const [gi,g] of ficha.grupos.entries()){
+   const itens=g.ex.map(e=>{
+    const r=resumoAdaptativoExercicio(e),historico=porEx.get(e.mt3id);
+    return !historico||historico.previstas!==r.previstas?r:historico;
+   });
+   todos.push(...itens);
+   if(di!==vistaTreino||!grupos[gi])continue;
+   const cab=grupos[gi].querySelector('.head');
+   aplicarProgresso(cab,estadoProgresso(itens,!ficha.pausada&&(di===atual||comProgresso),!!anterior),g.nome);
+  }
+  if(tabs[di]){
+   const estado=estadoProgresso(todos,!ficha.pausada&&(di===atual||comProgresso),!!anterior);
+   aplicarProgresso(tabs[di],estado,rotuloTreino(di)+(ficha.pausada?' pausada':'')+(di===atual?' · Treino da vez':''));
+  }
+  if(di===vistaTreino){
+   const cont=document.querySelector('#app .day-counter');
+   if(cont)cont.textContent=anterior?'Sessão encerrada · '+anterior.realizadas+'/'+anterior.previstas+' séries':textoResumoFicha(ficha);
+  }
+ }
+}
+function avancarAposExercicio(di,gi,ei,painel){
+ if(di!==vistaTreino||!painel.isConnected)return;
+ const ficha=dados[di],alvo=alvoAposExercicio(ficha,gi,ei);
+ const estado=ficha.grupos[gi].ex[ei];
+ const moverGrupo=alvo?.gi!==gi;
+ // Recolher a mídia inteira não deve deixar o vídeo tocando fora da tela.
+ const origem=moverGrupo?painel.closest('.group'):painel;
+ origem.querySelectorAll('video').forEach(v=>v.pause());
+ let proximo, foco;
+ if(moverGrupo){
+  ficha.grupos[gi].aberto=false;
+  for(const e of ficha.grupos[gi].ex)e.aberto=false;
+  if(alvo){
+   ficha.grupos[alvo.gi].aberto=true;
+   ficha.grupos[alvo.gi].ex.forEach((e,i)=>{e.aberto=i===alvo.ei});
+  }
+  try{salvar()}catch(err){console.warn('Posição da ficha não guardada',err)}
+  render();
+  foco=document.querySelector('#app .day-heading');
+ }else{
+  estado.aberto=false;
+  painel.open=false;
+  proximo=painel.parentElement.querySelector('[data-treino-exercicio="'+alvo.ei+'"]');
+  if(proximo)proximo.open=true;
+  else render();
+ }
+ if(alvo){
+  proximo=document.querySelector('#app [data-treino-grupo="'+alvo.gi+'"] [data-treino-exercicio="'+alvo.ei+'"]');
+  foco=proximo?.querySelector('.ex-summary')||foco;
+ }
+ const feito=opcoesExercicio(estado)[indiceOpcao(estado,opcoesExercicio(estado))].nome;
+ const status=document.getElementById('statusSequenciaTreino');
+ if(alvo){
+  const g=ficha.grupos[alvo.gi],e=g.ex[alvo.ei],opts=opcoesExercicio(e);
+  status.textContent=feito+' encerrado. Próximo: '+g.nome+' · '+opts[indiceOpcao(e,opts)].nome+'.';
+ }else{
+  const r=resumoAdaptativoFicha(ficha);
+  status.textContent=r.puladas?'Sem séries pendentes · '+r.puladas+' puladas.':'Todas as séries concluídas.';
+ }
+ status.hidden=false;
+ if(!alvo)foco=status;
+ foco?.focus({preventScroll:true});
+ foco?.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+}
 function prepararSessoes(){
  const hoje=dataLocal();let alterado=false;
  for(const dia of dados)for(const grupo of dia.grupos)for(const e of grupo.ex){
@@ -606,9 +707,8 @@ function renderEx(e,di,gi,ei){
  const tempoDescanso=descansoDaOpcao(e,opcoes[ativa].nome,dados[di].grupos[gi].nome,ativa);
  while(e.sets.length<e.series)e.sets.push({kg:'',reps:'',ok:false});
  e.sets=e.sets.slice(0,e.series);
- const d=document.createElement('details');d.className='exercise';
+ const d=document.createElement('details');d.className='exercise';d.dataset.treinoExercicio=ei;
  const finalizadas=e.sets.filter(s=>s.ok).length;
- const adaptacao=resumoAdaptativoExercicio(e);
  d.innerHTML=`
   <summary class="ex-summary"><span class="ex-title">${esc(opcoes[ativa].nome)}<span class="ex-caption">${esc(e.series)} séries · ${esc(e.reps)} repetições</span></span><span class="ex-indicator">${finalizadas}/${e.series}</span><span class="caret">⌄</span></summary>
   <div class="ex-inner">
@@ -683,7 +783,11 @@ function renderEx(e,di,gi,ei){
   </div></details>
  </div>`;
  d.open=!!e.aberto;
- d.addEventListener('toggle',()=>{if(e.aberto!==d.open){e.aberto=d.open;salvar()}});
+ d.addEventListener('toggle',()=>{
+  if(!d.isConnected)return;
+  if(!d.open)d.querySelectorAll('video').forEach(v=>v.pause());
+  if(e.aberto!==d.open){e.aberto=d.open;try{salvar()}catch(err){console.warn('Posição do exercício não guardada',err)}}
+ });
  const q=s=>d.querySelector(s);
  const midiasContainer=q('.exec-midias');
  function atualizarVisibilidadeMidias(){midiasContainer.hidden=q('.exec-foto').hidden && q('.exec-video').hidden;}
@@ -802,6 +906,7 @@ function renderEx(e,di,gi,ei){
   r.querySelector('.mt3-rir').onchange=x=>{s.rir=x.target.value===''?null:Number(x.target.value);salvar()};
   botao.onclick=()=>{
    const anterior=!!s.ok,anteriorNoDisco=localStorage.getItem(KEY),adaptAntes=e.adaptacaoSessao;
+   const antes=resumoAdaptativoExercicio(e).pendentes;
    s.ok=!anterior;
    if(s.ok&&Object.prototype.hasOwnProperty.call(puladasDaSessao(e),String(i))){
     const novas={...puladasDaSessao(e)};delete novas[String(i)];
@@ -822,6 +927,7 @@ function renderEx(e,di,gi,ei){
    botao.setAttribute('aria-pressed',String(!!s.ok));
    botao.setAttribute('aria-label',(s.ok?'Desmarcar':'Concluir')+' série '+(i+1));
    atualizarAdaptacao();
+   if(s.ok&&antes>0&&!resumoAdaptativoExercicio(e).pendentes)avancarAposExercicio(di,gi,ei,d);
   };
  });
  // Ações de sessão: não alteram carga, repetições, número planejado nem mídias.
@@ -835,11 +941,14 @@ function renderEx(e,di,gi,ei){
   }
   atualizarAdaptacao();
  }
- function atualizarAdaptacao(){
+ function atualizarAdaptacao(atualizarFicha=true){
   const r=resumoAdaptativoExercicio(e),puladas=new Map(r.puladas.map(x=>[x.numero-1,x.motivo]));
   const feitas=new Set(r.indicesFeitos);
   const count=q('.ex-indicator');count.textContent=r.realizadas+'/'+r.previstas+(r.puladas.length?' · '+r.puladas.length+' pul.':'');
-  const day=document.querySelector('#app .day-counter');if(day&&dados[di])day.textContent=textoResumoFicha(dados[di]);
+  if(atualizarFicha){
+   document.getElementById('statusSequenciaTreino').hidden=true;
+   atualizarProgressoTreino();
+  }
   q('.adapt-prioridade').textContent=rotuloPrioridade(e);
   const lista=q('.adapt-lista');lista.replaceChildren();
   for(let i=0;i<r.previstas;i++){
@@ -875,7 +984,7 @@ function renderEx(e,di,gi,ei){
   gravarAdaptacao(next);
  };
  q('.adapt-repor').onclick=()=>gravarAdaptacao({});
- atualizarAdaptacao();
+ atualizarAdaptacao(false);
  q('.start').onclick=()=>{const x=q('.timerbox'),tipo=T.id===id&&T.tipo==='troca'?'troca':'series';const seg=+(tipo==='troca'?x.dataset.troca:x.dataset.desc)||0;if(T.id!==id||T.rest<=0)iniciar(id,seg,tipo);else pausa()};q('.reset').onclick=()=>{if(T.id===id)zerar();else renderRelogios()};
  const anatomiaId=idMidiaOpcao('anatomia',id,ativa);
  const anatPreview=q('.anatomiapreview'),anatPlaceholder=q('.anatomiaplaceholder'),anatBot=q('.anatomiabotoes'),anatAviso=q('.anatomiaaviso');
@@ -1438,12 +1547,15 @@ function render(){
  revisarDescansosCadastrados();
  prepararSessoes();
  const app=document.getElementById('app');liberarUrlsMidias();app.replaceChildren();
+ document.getElementById('statusSequenciaTreino').hidden=true;
  if(vistaTreino>=dados.length||vistaTreino<0)vistaTreino=posicaoAtual();
  const tabs=document.getElementById('treinoTabs');tabs.replaceChildren();
  dados.forEach((dia,di)=>{
    const bot=document.createElement('button');bot.type='button';
    bot.className='treino-tab'+(di===vistaTreino?' selecionado':'')+(di===posicaoAtual()?' atual':'')+(dia.pausada?' pausada':'');
-   bot.textContent=dia.pausada?String(di+1):String.fromCharCode(65+fichasAtivas().indexOf(di));
+   const letra=document.createElement('span');letra.textContent=dia.pausada?String(di+1):String.fromCharCode(65+fichasAtivas().indexOf(di));
+   const selo=document.createElement('small');selo.className='treino-progresso';selo.hidden=true;
+   bot.append(letra,selo);
    bot.title=rotuloTreino(di)+' — '+(dia.nomePersonalizado||dia.grupos.map(g=>g.nome).join(', '))+(dia.pausada?' (pausada)':'');
    bot.setAttribute('aria-label',rotuloTreino(di)+(dia.pausada?' pausada':''));
    bot.setAttribute('aria-pressed',String(di===vistaTreino));
@@ -1451,16 +1563,14 @@ function render(){
  });
  renderGerenciadorFichas();
  const dia=dados[vistaTreino];if(!dia){atualizarPainelCiclo();return}
- const titulo=document.createElement('div');titulo.className='day-heading';
- const feitas=dia.grupos.reduce((n,g)=>n+g.ex.reduce((sum,e)=>sum+e.sets.filter(s=>s.ok).length,0),0);
- const previstas=dia.grupos.reduce((n,g)=>n+g.ex.reduce((sum,e)=>sum+e.series,0),0);
+ const titulo=document.createElement('div');titulo.className='day-heading';titulo.tabIndex=-1;
  titulo.innerHTML=`<div><h2>${esc(rotuloTreino(vistaTreino))}${dia.pausada?' · Pausada':''}</h2><p>${dia.nomePersonalizado?esc(dia.nomePersonalizado)+' · ':''}${esc(dia.grupos.map(g=>g.nome).join(' · ')||'Sem grupos cadastrados')}</p></div><span class="day-counter">${esc(textoResumoFicha(dia))}</span>`;
  app.appendChild(titulo);
  const c=document.createElement('section');c.className='card';
  dia.grupos.forEach((g,gi)=>{
-   const gr=document.createElement('div');gr.className='group';
+   const gr=document.createElement('div');gr.className='group';gr.dataset.treinoGrupo=gi;
    const gh=document.createElement('button');gh.className='head';gh.type='button';
-   gh.innerHTML=`<span>${esc(g.nome)}<div class="grupo-sub">${g.ex.length} exercícios</div></span><span class="caret">${g.aberto?'⌃':'⌄'}</span>`;
+   gh.innerHTML=`<span>${esc(g.nome)}<div class="grupo-sub">${g.ex.length} exercícios</div></span><small class="treino-progresso" hidden></small><span class="caret">${g.aberto?'⌃':'⌄'}</span>`;
    gh.setAttribute('aria-expanded',String(!!g.aberto));
    gh.onclick=()=>{g.aberto=!g.aberto;salvar();render()};gr.appendChild(gh);
    if(g.aberto){
@@ -1479,7 +1589,7 @@ function render(){
  const add=document.createElement('details');add.className='day-edit-tools';add.innerHTML='<summary>Editar esta ficha</summary>';
  const addgroup=document.createElement('button');addgroup.className='additem';addgroup.type='button';addgroup.textContent='+ Adicionar grupo muscular';addgroup.onclick=()=>adicionarGrupo(vistaTreino);add.append(addgroup);c.appendChild(add);
  app.appendChild(c);
- renderRelogios();atualizarPainelCiclo();
+ renderRelogios();atualizarPainelCiclo();atualizarProgressoTreino();
 }
 // Plano revisado: preserva registros anteriores, mídias e o histórico de fichas.
 function posicaoAtual(){
