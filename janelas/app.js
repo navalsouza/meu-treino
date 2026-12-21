@@ -214,14 +214,14 @@ function alvoAposExercicio(ficha,gi,ei){
  }
  return null;
 }
-function estadoProgresso(itens,ativo,encerrado=false){
+function estadoProgresso(itens,estadoPendente,encerrado=false){
  const comMeta=itens.filter(r=>r.previstas>0);
  if(!comMeta.length)return 'neutro';
  if(comMeta.every(r=>r.cobertas>=r.previstas))return 'concluido';
  if(encerrado||comMeta.every(r=>r.pendentes===0))return 'parcial';
- return ativo?'pendente':'neutro';
+ return estadoPendente;
 }
-const ROTULO_PROGRESSO={pendente:'Pendente',concluido:'Concluído',parcial:'Parcial',neutro:''};
+const ROTULO_PROGRESSO={pendente:'Pendente',alternativo:'Alternativo',concluido:'Concluído',parcial:'Parcial',neutro:''};
 function aplicarProgresso(el,estado,rotulo){
  el.dataset.progresso=estado;
  el.setAttribute('aria-label',rotulo+(ROTULO_PROGRESSO[estado]?' · '+ROTULO_PROGRESSO[estado]:''));
@@ -235,6 +235,7 @@ function atualizarProgressoTreino(){
  for(const [di,ficha] of dados.entries()){
   const resumo=resumoAdaptativoFicha(ficha);
   const comProgresso=resumo.realizadas>0||resumo.puladas>0;
+  const pendente=ficha.pausada?'neutro':di===atual?'pendente':'alternativo';
   const anterior=!comProgresso&&di!==atual?encerradas.get(ficha.uid):null;
   const porEx=new Map((anterior?.itens||[]).map(r=>[r.baseId,r]));
   const todos=[];
@@ -246,10 +247,11 @@ function atualizarProgressoTreino(){
    todos.push(...itens);
    if(di!==vistaTreino||!grupos[gi])continue;
    const cab=grupos[gi].querySelector('.head');
-   aplicarProgresso(cab,estadoProgresso(itens,!ficha.pausada&&(di===atual||comProgresso),!!anterior),g.nome);
+   aplicarProgresso(cab,estadoProgresso(itens,pendente,!!anterior),g.nome);
   }
   if(tabs[di]){
-   const estado=estadoProgresso(todos,!ficha.pausada&&(di===atual||comProgresso),!!anterior);
+   tabs[di].classList.toggle('atual',di===atual);
+   const estado=estadoProgresso(todos,pendente,!!anterior);
    aplicarProgresso(tabs[di],estado,rotuloTreino(di)+(ficha.pausada?' pausada':'')+(di===atual?' · Treino da vez':''));
   }
   if(di===vistaTreino){
@@ -907,12 +909,22 @@ function renderEx(e,di,gi,ei){
   botao.onclick=()=>{
    const anterior=!!s.ok,anteriorNoDisco=localStorage.getItem(KEY),adaptAntes=e.adaptacaoSessao;
    const antes=resumoAdaptativoExercicio(e).pendentes;
+   // Abrir a ficha é só consultar. Uma série nova numa ficha ativa confirma a troca.
+   // Desmarcar uma série (inclusive numa ficha alternativa) não muda a vez.
+   const troca=!anterior&&di!==posicaoAtual()&&!dados[di].pausada;
+   const cicloAntes=troca?localStorage.getItem(CICLO_KEY):null;
    s.ok=!anterior;
    if(s.ok&&Object.prototype.hasOwnProperty.call(puladasDaSessao(e),String(i))){
     const novas={...puladasDaSessao(e)};delete novas[String(i)];
     e.adaptacaoSessao={data:dataLocal(),puladas:novas};
    }
-   try{salvar()}catch(err){
+   try{
+    if(troca)localStorage.setItem(CICLO_KEY,String(di));
+    salvar();
+   }catch(err){
+    if(troca)try{
+     if(cicloAntes===null)localStorage.removeItem(CICLO_KEY);else localStorage.setItem(CICLO_KEY,cicloAntes);
+    }catch(rollbackErr){console.error('Falha ao recuperar a posição do ciclo',rollbackErr)}
     s.ok=anterior;
     if(adaptAntes===undefined)delete e.adaptacaoSessao;else e.adaptacaoSessao=adaptAntes;
     try{if(anteriorNoDisco!==null)localStorage.setItem(KEY,anteriorNoDisco)}
@@ -926,6 +938,7 @@ function renderEx(e,di,gi,ei){
    botao.textContent=s.ok?'✓ S'+(i+1):'S'+(i+1);
    botao.setAttribute('aria-pressed',String(!!s.ok));
    botao.setAttribute('aria-label',(s.ok?'Desmarcar':'Concluir')+' série '+(i+1));
+   if(troca)atualizarPainelCiclo();
    atualizarAdaptacao();
    if(s.ok&&antes>0&&!resumoAdaptativoExercicio(e).pendentes)avancarAposExercicio(di,gi,ei,d);
   };

@@ -202,12 +202,12 @@ console.log('SIA: reconhecimento, encaminhamento, atalhos e rejeição de format
  const remada=ex([true,true]),puxada=ex([false]),rosca=ex([false]),crunch=ex([false]);
  const ficha={grupos:[{ex:[remada,puxada]},{ex:[rosca]},{ex:[]},{ex:[crunch]}]};
  const alvo=(g,e)=>{const v=ctx.alvoAposExercicio(ficha,g,e);return v&&[v.gi,v.ei]};
- const estado=xs=>ctx.estadoProgresso(xs.map(x=>ctx.resumoAdaptativoExercicio(x)),true);
+ const estado=xs=>ctx.estadoProgresso(xs.map(x=>ctx.resumoAdaptativoExercicio(x)),'pendente');
  assert.deepEqual(alvo(0,0),[0,1]);assert.equal(estado([remada,puxada]),'pendente');
  puxada.sets[0].ok=true;
  assert.deepEqual(alvo(0,1),[1,0]);assert.equal(estado([remada,puxada]),'concluido');
  rosca.sets[0].ok=true;
- assert.deepEqual(alvo(1,0),[3,0]);assert.equal(ctx.estadoProgresso([],true),'neutro');
+ assert.deepEqual(alvo(1,0),[3,0]);assert.equal(ctx.estadoProgresso([],'pendente'),'neutro');
  crunch.sets[0].ok=true;
  assert.equal(alvo(3,0),null);assert.equal(estado([remada,puxada,rosca,crunch]),'concluido');
  remada.sets[0].ok=false;
@@ -220,4 +220,18 @@ console.log('SIA: reconhecimento, encaminhamento, atalhos e rejeição de format
  assert.equal(estado([alternativa]),'concluido','Posições diferentes em alternativas devem contar juntas');
  assert.equal(estado([ex([true],{sessaoData:'2026-12-20'})]),'pendente','Série antiga não vale para hoje');
  console.log('Avanço: respeita a ordem da ficha, grupos vazios, pendências anteriores, alternativas e séries puladas.');
+}
+
+{
+ const app=read('app.js'),a=app.indexOf('function estadoProgresso('),b=app.indexOf('const ROTULO_PROGRESSO=',a);
+ const c={};vm.runInNewContext(app.slice(a,b),c);
+ const nova={previstas:2,cobertas:0,pendentes:2},iniciada={previstas:2,cobertas:1,pendentes:1};
+ const feita={previstas:2,cobertas:2,pendentes:0},pulada={previstas:2,cobertas:1,pendentes:0};
+ assert.equal(c.estadoProgresso([nova],'alternativo'),'alternativo');
+ assert.equal(c.estadoProgresso([iniciada],'alternativo'),'alternativo');
+ assert.equal(c.estadoProgresso([iniciada],'pendente'),'pendente');
+ assert.equal(c.estadoProgresso([feita],'alternativo'),'concluido');
+ assert.equal(c.estadoProgresso([pulada],'alternativo'),'parcial');
+ assert.equal(c.estadoProgresso([nova],'neutro'),'neutro');
+ console.log('Ficha alternativa: verde para ficha ativa fora da vez, sem ocultar um treino feito ou parcial.');
 }
