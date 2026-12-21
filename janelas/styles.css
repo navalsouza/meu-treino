@@ -108,7 +108,7 @@ button,input,textarea{font-family:inherit}button{touch-action:manipulation}
 .treino-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-bottom:14px}
 .treino-tab{background:#253349;color:#c1cee2;padding:10px 4px;border:1px solid #34435a;border-radius:11px;font-size:15px;font-weight:800;position:relative}
 .treino-tab.selecionado{background:#2863de;color:white;border-color:#6494ff;box-shadow:inset 0 0 0 1px #ffffff24}
-.treino-tab.atual:not(.selecionado)::after{content:'';position:absolute;top:4px;right:5px;height:5px;width:5px;border-radius:50%;background:#ffbfca}
+.treino-tab.atual:not(.selecionado)::after{content:'';position:absolute;top:4px;right:5px;height:5px;width:5px;border-radius:50%;background:#fff3f6}
 .seq-comandos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .seq-comandos button{min-width:0;font-size:13px;padding:12px 6px;border-radius:11px;min-height:44px}
 .seq-comandos .alt{background:#2a3a52}
@@ -359,13 +359,13 @@ button,input,textarea{font-family:inherit}button{touch-action:manipulation}
 
 /* Estado do treino: texto acompanha a cor e é legível no tema escuro. */
 #treinoTabs .treino-tab[data-progresso="pendente"], .group > .head[data-progresso="pendente"] {
- background:#421b26;color:#ffe1e5;border-color:#a64659;
+ background:#bc123a;color:#fff3f6;border-color:#ff7191;
 }
 #treinoTabs .treino-tab[data-progresso="concluido"], .group > .head[data-progresso="concluido"] {
- background:#15376b;color:#edf5ff;border-color:#5488dd;
+ background:#174fce;color:#f5f9ff;border-color:#6db2ff;
 }
 #treinoTabs .treino-tab[data-progresso="parcial"], .group > .head[data-progresso="parcial"] {
- background:#3c2b16;color:#ffe1ad;border-color:#a47b45;
+ background:#9a4a00;color:#fff8e9;border-color:#ffc76c;
 }
 #treinoTabs .treino-tab.selecionado:not([data-progresso="neutro"]) {
  box-shadow:inset 0 0 0 1px currentColor;
@@ -383,5 +383,8 @@ button,input,textarea{font-family:inherit}button{touch-action:manipulation}
 #statusSequenciaTreino,.ex-summary {scroll-margin-top:12px}
 
 #treinoTabs .treino-tab[data-progresso="alternativo"], .group > .head[data-progresso="alternativo"] {
- background:#153d30;color:#ddfaeb;border-color:#4b9c78;
+ background:#087650;color:#effff7;border-color:#47eca1;
 }
+
+/* Subtítulo e seta mantêm contraste com o fundo mais vivo do grupo. */
+.group > .head:is([data-progresso="pendente"],[data-progresso="alternativo"],[data-progresso="concluido"],[data-progresso="parcial"]) :is(.grupo-sub,.caret) {color:inherit}
