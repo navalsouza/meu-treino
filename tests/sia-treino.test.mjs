@@ -264,12 +264,12 @@ console.log('SIA: reconhecimento, encaminhamento, atalhos e rejeição de format
  const app=read('app.js'),a=app.indexOf('function imagemAnatomicaPadrao('),b=app.indexOf('function renderEx(',a);
  const ctx={normalizarTexto:x=>String(x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()};
  vm.runInNewContext(app.slice(a,b),ctx);
- const path='./images/crucifixo-inclinado-na-maquina.webp';
+ const path='./images/crucifixo-inclinado-na-maquina-v2.webp';
  assert.equal(ctx.imagemAnatomicaPadrao('Crucifixo inclinado na máquina'),path);
  assert.equal(ctx.imagemAnatomicaPadrao('Crucifixo máquina inclinada'),path);
  for(const n of ['Crucifixo inverso na máquina inclinada','Crucifixo inclinado com halteres','Voador na máquina','Supino inclinado na máquina'])assert.equal(ctx.imagemAnatomicaPadrao(n),null);
- assert.match(sw,/images\/crucifixo-inclinado-na-maquina\.webp/);
- const image=readFileSync(new URL('../janelas/images/crucifixo-inclinado-na-maquina.webp',import.meta.url));
+ assert.match(sw,/images\/crucifixo-inclinado-na-maquina-v2\.webp/);
+ const image=readFileSync(new URL('../janelas/images/crucifixo-inclinado-na-maquina-v2.webp',import.meta.url));
  assert.equal(image.subarray(0,4).toString(),'RIFF');assert.equal(image.subarray(8,12).toString(),'WEBP');
  console.log('Anatomia: imagem padrão exclusiva do crucifixo inclinado, incluída no cache offline.');
 }

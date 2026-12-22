@@ -705,7 +705,7 @@ function liberarUrlsMidias(){
 }
 function imagemAnatomicaPadrao(nome){
  const n=normalizarTexto(nome);
- return /crucifixo/.test(n)&&/inclinad[oa]/.test(n)&&/maquina/.test(n)&&!/(inverso|invertido)/.test(n)?'./images/crucifixo-inclinado-na-maquina.webp':null;
+ return /crucifixo/.test(n)&&/inclinad[oa]/.test(n)&&/maquina/.test(n)&&!/(inverso|invertido)/.test(n)?'./images/crucifixo-inclinado-na-maquina-v2.webp':null;
 }
 function renderEx(e,di,gi,ei){
  const id=di+'-'+gi+'-'+ei;
