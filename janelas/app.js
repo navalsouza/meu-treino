@@ -411,7 +411,7 @@ async function excluirFoto(id){
 }
 let midiaMenuAtual=null;
 function fecharMenuMidia(){document.getElementById('midiaMenu').classList.remove('ativa');midiaMenuAtual=null}
-function abrirMenuMidia(tipo,acoes){midiaMenuAtual=acoes;const m=document.getElementById('midiaMenu');document.getElementById('midiaMenuTitulo').textContent=tipo==='anatomia'?'🧠 Imagem anatômica':tipo==='foto'?'📷 Foto do aparelho':'🎬 Vídeo do exercício';document.getElementById('midiaAmpliar').style.display=tipo==='video'?'none':'block';m.classList.add('ativa')}
+function abrirMenuMidia(tipo,acoes){midiaMenuAtual=acoes;const m=document.getElementById('midiaMenu');document.getElementById('midiaMenuTitulo').textContent=tipo==='anatomia'?'🧠 Imagem anatômica':tipo==='foto'?'📷 Foto do aparelho':'🎬 Vídeo do exercício';document.getElementById('midiaAmpliar').style.display=tipo==='video'?'none':'block';document.getElementById('midiaRemover').style.display=typeof acoes.remover==='function'?'block':'none';m.classList.add('ativa')}
 document.getElementById('midiaCancelar').onclick=fecharMenuMidia;
 document.getElementById('midiaMenu').onclick=e=>{if(e.target.id==='midiaMenu')fecharMenuMidia()};
 for(const [botao,acao] of [['midiaAmpliar','ampliar'],['midiaTrocar','trocar'],['midiaRemover','remover']]){
@@ -702,6 +702,10 @@ function revogarUrlMidia(u){
 function liberarUrlsMidias(){
  for(const u of urlsMidiasVisiveis)URL.revokeObjectURL(u);
  urlsMidiasVisiveis.clear();
+}
+function imagemAnatomicaPadrao(nome){
+ const n=normalizarTexto(nome);
+ return /crucifixo/.test(n)&&/inclinad[oa]/.test(n)&&/maquina/.test(n)&&!/(inverso|invertido)/.test(n)?'./images/crucifixo-inclinado-na-maquina.webp':null;
 }
 function renderEx(e,di,gi,ei){
  const id=di+'-'+gi+'-'+ei;
@@ -1001,20 +1005,23 @@ function renderEx(e,di,gi,ei){
  q('.start').onclick=()=>{const x=q('.timerbox'),tipo=T.id===id&&T.tipo==='troca'?'troca':'series';const seg=+(tipo==='troca'?x.dataset.troca:x.dataset.desc)||0;if(T.id!==id||T.rest<=0)iniciar(id,seg,tipo);else pausa()};q('.reset').onclick=()=>{if(T.id===id)zerar();else renderRelogios()};
  const anatomiaId=idMidiaOpcao('anatomia',id,ativa);
  const anatPreview=q('.anatomiapreview'),anatPlaceholder=q('.anatomiaplaceholder'),anatBot=q('.anatomiabotoes'),anatAviso=q('.anatomiaaviso');
- let anatUrl=null;
+ const anatomiaPadrao=imagemAnatomicaPadrao(opcoes[ativa].nome);
+ anatPreview.alt='Infográfico anatômico: '+opcoes[ativa].nome;
+ let anatUrl=null,anatomiaPersonalizada=false;
  function atualizarAnatomia(blob){
-  if(anatUrl)revogarUrlMidia(anatUrl);
-  anatUrl=blob?criarUrlMidia(blob):null;
+  if(anatUrl&&anatomiaPersonalizada)revogarUrlMidia(anatUrl);
+  anatomiaPersonalizada=!!blob;
+  anatUrl=blob?criarUrlMidia(blob):anatomiaPadrao;
   if(anatUrl){anatPreview.src=anatUrl;anatPreview.style.display='block';anatPlaceholder.style.display='none';anatBot.classList.add('midiaoculto')}
   else{anatPreview.removeAttribute('src');anatPreview.style.display='none';anatPlaceholder.style.display='flex';anatBot.classList.remove('midiaoculto')}
  }
  const acoesAnatomia={
   ampliar:()=>{if(anatUrl)abrirFoto(anatUrl)},
   trocar:()=>q('.anatomiafile').click(),
-  remover:async()=>{if(!confirm('Remover esta imagem anatômica? A carga, o histórico e as outras fotos serão preservados.'))return;try{await excluirFoto(anatomiaId);atualizarAnatomia(null);anatAviso.textContent='Imagem removida.'}catch(err){anatAviso.textContent='Falha ao remover: '+err.message}}
+  remover:async()=>{if(!anatomiaPersonalizada||!confirm('Remover esta imagem anatômica personalizada? A carga, o histórico e as outras fotos serão preservados.'))return;try{await excluirFoto(anatomiaId);atualizarAnatomia(null);anatAviso.textContent=anatomiaPadrao?'Imagem padrão exibida.':'Imagem removida.'}catch(err){anatAviso.textContent='Falha ao remover: '+err.message}}
  };
- anatPreview.onclick=()=>{if(anatUrl)abrirMenuMidia('anatomia',acoesAnatomia)};
- obterFoto(anatomiaId).then(blob=>{if(d.isConnected&&blob)atualizarAnatomia(blob)}).catch(()=>{if(d.isConnected)anatAviso.textContent='Não foi possível ler esta imagem.'});
+ anatPreview.onclick=()=>{if(anatUrl)abrirMenuMidia('anatomia',anatomiaPersonalizada?acoesAnatomia:{ampliar:acoesAnatomia.ampliar,trocar:acoesAnatomia.trocar})};
+ obterFoto(anatomiaId).then(blob=>{if(d.isConnected)atualizarAnatomia(blob)}).catch(()=>{if(d.isConnected){atualizarAnatomia(null);anatAviso.textContent='Não foi possível ler a imagem personalizada.'}});
  q('.anatomiafile').onchange=async ev=>{
   const file=ev.target.files?.[0];if(!file)return;
   anatAviso.textContent='Salvando imagem...';
