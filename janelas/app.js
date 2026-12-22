@@ -1551,12 +1551,51 @@ function ajustarRemadaArticuladaTronco(){
  try{localStorage.setItem('mt2_dirty_at',String(Date.now()))}catch(err){console.warn('Sincronização pendente',err)}
 }
 
+// Adiciona a alternativa ao voador da ficha existente, sem deslocar índices de
+// outras opções (as chaves antigas de fotos, vídeos e histórico usam esses índices).
+function ajustarCrucifixoInclinado(){
+ const nome='Crucifixo inclinado na máquina';
+ const equivalente=n=>{const t=normalizarTexto(n);return /crucifixo/.test(t)&&/inclinad[oa]/.test(t)&&/maquina/.test(t)};
+ const alvos=[];
+ for(const ficha of dados){
+  if(ficha.pausada)continue;
+  for(const grupo of ficha.grupos||[]){
+   if(normalizarTexto(grupo.nome).trim()!=='peito'||grupo.ex.some(e=>equivalente(e.nome)))continue;
+   const vos=grupo.ex.filter(e=>/^(voador na maquina|voador|peck deck(?: \(voador\))?|pec deck(?: \(voador\))?)$/.test(normalizarTexto(e.nome).trim()));
+   if(vos.length!==1)continue;
+   const e=vos[0];
+   if(e.ajusteCrucifixoInclinadoV1)continue;
+   if(e.alternativasPersonalizadas!==undefined&&!Array.isArray(e.alternativasPersonalizadas))continue;
+   const opcoes=opcoesExercicio(e);
+   let i=opcoes.findIndex(o=>equivalente(o.nome));
+   if(i===0)continue;
+   const anteriores={alternativasPersonalizadas:e.alternativasPersonalizadas,abasVisiveis:e.abasVisiveis,ajusteCrucifixoInclinadoV1:e.ajusteCrucifixoInclinadoV1};
+   if(i<0){
+    i=opcoes.length;
+    e.alternativasPersonalizadas=[...(e.alternativasPersonalizadas||[]),{nome,equip:'Máquina inclinada',dica:'Alternativa de isolamento do peitoral, com ênfase superior'}];
+   }
+   e.abasVisiveis=[...new Set([...(Array.isArray(e.abasVisiveis)?e.abasVisiveis:[]),i])];
+   e.ajusteCrucifixoInclinadoV1=true;
+   alvos.push({e,anteriores});
+  }
+ }
+ if(!alvos.length)return 0;
+ try{salvar()}catch(err){
+  for(const {e,anteriores} of alvos)for(const [k,v] of Object.entries(anteriores))if(v===undefined)delete e[k];else e[k]=v;
+  console.warn('Alternativa não adicionada: mudança não salva',err);return 0;
+ }
+ // A primeira renderização ocorre antes do módulo de sincronização.
+ try{localStorage.setItem('mt2_dirty_at',String(Date.now()))}catch(err){console.warn('Sincronização pendente',err)}
+ return alvos.length;
+}
+
 // A aba escolhida não altera o próximo treino do ciclo.
 let vistaTreino=posicaoAtual();
 function render(){
  garantirIdsFichas();
  garantirIdsExercicios();
  ajustarRemadaArticuladaTronco();
+ ajustarCrucifixoInclinado();
  revisarDescansosCadastrados();
  prepararSessoes();
  const app=document.getElementById('app');liberarUrlsMidias();app.replaceChildren();

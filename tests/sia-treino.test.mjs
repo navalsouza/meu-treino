@@ -235,3 +235,27 @@ console.log('SIA: reconhecimento, encaminhamento, atalhos e rejeição de format
  assert.equal(c.estadoProgresso([nova],'neutro'),'neutro');
  console.log('Ficha alternativa: verde para ficha ativa fora da vez, sem ocultar um treino feito ou parcial.');
 }
+
+{
+ const app=read('app.js'),a=app.indexOf('function ajustarCrucifixoInclinado('),b=app.indexOf('// A aba escolhida não altera',a);
+ const e={nome:'Voador na máquina',sets:[{kg:55,reps:12,ok:true}],series:4,reps:'8-12',opcaoAtiva:1,ordemAbas:[1,0],registrosOpcoes:{0:{sets:[{kg:40}]}},videosExtras:{1:['clip']},alternativasPersonalizadas:[{nome:'Outra alternativa'}],abasVisiveis:[1]};
+ const pausa={nome:'Voador na máquina'},outro={nome:'Crucifixo inverso na máquina'};
+ const dados=[{grupos:[{nome:'Peito',ex:[e]},{nome:'Ombros',ex:[outro]}]},{pausada:true,grupos:[{nome:'Peito',ex:[pausa]}]}];
+ let saves=0,fail=false;
+ const ctx={dados,normalizarTexto:x=>String(x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(),opcoesExercicio:x=>[{nome:x.nome},{nome:'Crossover'},{nome:'Crucifixo com halteres'},...(x.alternativasPersonalizadas||[])],salvar:()=>{if(fail)throw Error('Teste');saves++},localStorage:{setItem(){}},console:{warn(){}}};
+ vm.runInNewContext(app.slice(a,b),ctx);
+ const before=JSON.parse(JSON.stringify(e));
+ assert.equal(ctx.ajustarCrucifixoInclinado(),1);
+ assert.equal(e.alternativasPersonalizadas[1].nome,'Crucifixo inclinado na máquina');
+ assert.equal(e.abasVisiveis.at(-1),4);
+ for(const k of ['sets','series','reps','opcaoAtiva','ordemAbas','registrosOpcoes','videosExtras'])assert.deepEqual(e[k],before[k]);
+ assert.equal(ctx.ajustarCrucifixoInclinado(),0);assert.equal(saves,1);
+ assert.equal(pausa.alternativasPersonalizadas,undefined);assert.equal(outro.alternativasPersonalizadas,undefined);
+ const jaTem={nome:'Peck deck',alternativasPersonalizadas:[{nome:'Crucifixo máquina inclinada'}],abasVisiveis:[]};
+ dados[0].grupos[0].ex=[jaTem];
+ assert.equal(ctx.ajustarCrucifixoInclinado(),1);assert.equal(jaTem.alternativasPersonalizadas.length,1);assert.equal(jaTem.abasVisiveis[0],3);
+ const novo={nome:'Voador na máquina'},str=JSON.stringify(novo);
+ dados[0].grupos[0].ex=[novo];fail=true;
+ assert.equal(ctx.ajustarCrucifixoInclinado(),0);assert.equal(JSON.stringify(novo),str);
+ console.log('Crucifixo inclinado: adiciona uma única alternativa, sem reindexar as anteriores, alterar dados ou fichas pausadas.');
+}
